@@ -267,7 +267,7 @@ def _clinical_relations(record, visit_id, concepts, doses, sheet, row, limit):
     for left, right, relation in (
         ("disease", "syndrome", "differentiation"),
         ("disease", "finding", "manifestation"),
-        ("syndrome", "finding", "manifestation"),
+        ("syndrome", "finding", "syndrome_manifestation"),
         ("syndrome", "treatment", "treatment"),
         ("treatment", "formula", "choice"),
     ):
@@ -275,14 +275,10 @@ def _clinical_relations(record, visit_id, concepts, doses, sheet, row, limit):
             for target, target_value in terms[right]:
                 add(source, target, relation, [source_value, target_value])
 
-    if len(terms["syndrome"]) == 1:
-        syndrome, syndrome_value = terms["syndrome"][0]
+    for syndrome, syndrome_value in terms["syndrome"]:
         for finding, value in terms["symptom"]:
             if value["field"] in {"中医诊断依据", "辨证依据"}:
                 add(finding, syndrome, "basis", [value, syndrome_value], explicit=True)
-        for finding, value in terms["symptom"]:
-            if value["field"] == "证候表现":
-                add(syndrome, finding, "syndrome_manifestation", [syndrome_value, value], explicit=True)
 
     if herbs:
         for formula, value in terms["formula"]:
