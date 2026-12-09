@@ -69,8 +69,11 @@ export function CaseClinicalNetwork({
   const [selectedNode, setSelectedNode] = useState("");
   const [selectedEdge, setSelectedEdge] = useState("");
   const [listLimit, setListLimit] = useState(30);
-  const [zoom, setZoom] = useState(1);
+  const [inlineZoom, setInlineZoom] = useState(1);
+  const [expandedZoom, setExpandedZoom] = useState(1);
   const [expanded, setExpanded] = useState(false);
+  const zoom = expanded ? expandedZoom : inlineZoom;
+  const setZoom = expanded ? setExpandedZoom : setInlineZoom;
   const [visitIndex, setVisitIndex] = useState<CaseGraphNode[]>([]);
   const [visitIndexLoading, setVisitIndexLoading] = useState(true);
   const [visitIndexError, setVisitIndexError] = useState("");
@@ -214,6 +217,17 @@ export function CaseClinicalNetwork({
   }])).values()], [filteredGroups]);
   const addedHerbs = useMemo(() => new Set(filteredGroups.filter(edge => edge.type === "addition").map(edge => edge.target)), [filteredGroups]);
   const adjacent = new Set(filteredGroups.flatMap(edge => [edge.source, edge.target]));
+
+  useEffect(() => {
+    if (!expanded) return;
+    const viewport = canvas.current?.parentElement?.parentElement;
+    if (!viewport) return;
+    const availableWidth = viewport.clientWidth - 28;
+    const availableHeight = viewport.clientHeight - 82;
+    if (availableWidth > 0 && availableHeight > 0) {
+      setExpandedZoom(Math.max(.04, Math.min(availableWidth / layout.width, availableHeight / layout.height)));
+    }
+  }, [expanded, layout.width, layout.height]);
 
   useEffect(() => {
     if (!expanded) return;
