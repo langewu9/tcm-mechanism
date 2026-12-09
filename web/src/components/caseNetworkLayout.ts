@@ -34,192 +34,84 @@ const MIN_HEIGHT = 700;
 const MARGIN_X = 105;
 const MARGIN_Y = 85;
 
-const typeTieRank = new Map([
-  ["western_diagnosis", 0],
-  ["tcm_diagnosis", 1],
-  ["syndrome", 2],
-  ["treatment", 3],
-  ["prescription", 4],
-  ["formula", 5],
-  ["herb", 6],
-  ["tongue", 7],
-  ["pulse", 8],
-  ["symptom", 9],
-]);
+// Fixed left-to-right entity blocks: 病 → 症 → 证 → 治 → 方 → 药.
+// Layout coordinates only change; entities, relations, directions stay untouched.
+const TYPE_COLUMN_GROUPS: string[][] = [
+  ["western_diagnosis", "tcm_diagnosis"],
+  ["symptom", "tongue", "pulse"],
+  ["syndrome"],
+  ["treatment"],
+  ["prescription", "formula"],
+  ["herb"],
+];
+const MAX_ROWS_PER_TYPE_COLUMN = 24;
 
-function stronglyConnectedComponents(nodes: LayoutNode[], edges: LayoutEdge[]) {
-  const ids = nodes.map(node => node.id);
-  const adjacency = new Map(ids.map(id => [id, new Set<string>()]));
-  for (const edge of edges) {
-    if (edge.source !== edge.target && adjacency.has(edge.source) && adjacency.has(edge.target)) {
-      adjacency.get(edge.source)!.add(edge.target);
-    }
-  }
-  let nextIndex = 0;
-  const indices = new Map<string, number>();
-  const lowLinks = new Map<string, number>();
-  const stack: string[] = [];
-  const onStack = new Set<string>();
-  const components: string[][] = [];
-
-  function connect(id: string) {
-    indices.set(id, nextIndex);
-    lowLinks.set(id, nextIndex);
-    nextIndex += 1;
-    stack.push(id);
-    onStack.add(id);
-
-    for (const neighbor of adjacency.get(id) ?? []) {
-      if (!indices.has(neighbor)) {
-        connect(neighbor);
-        lowLinks.set(id, Math.min(lowLinks.get(id)!, lowLinks.get(neighbor)!));
-      } else if (onStack.has(neighbor)) {
-        lowLinks.set(id, Math.min(lowLinks.get(id)!, indices.get(neighbor)!));
-      }
-    }
-
-    if (lowLinks.get(id) !== indices.get(id)) return;
-    const component: string[] = [];
-    while (stack.length) {
-      const member = stack.pop()!;
-      onStack.delete(member);
-      component.push(member);
-      if (member === id) break;
-    }
-    components.push(component);
-  }
-
-  ids.forEach(id => {
-    if (!indices.has(id)) connect(id);
-  });
-  return components;
-}
-
-function assignLayers(nodes: LayoutNode[], edges: LayoutEdge[]) {
-  const components = stronglyConnectedComponents(nodes, edges);
-  const componentOf = new Map<string, number>();
-  components.forEach((component, index) => component.forEach(id => componentOf.set(id, index)));
-  const componentEdges = components.map(() => new Set<number>());
-  const indegree = components.map(() => 0);
-  for (const edge of edges) {
-    const source = componentOf.get(edge.source);
-    const target = componentOf.get(edge.target);
-    if (source === undefined || target === undefined || source === target || componentEdges[source].has(target)) continue;
-    componentEdges[source].add(target);
-    indegree[target] += 1;
-  }
-  const queue = indegree.flatMap((value, index) => value === 0 ? [index] : []);
-  const levels = components.map(() => 0);
-  while (queue.length) {
-    const current = queue.shift()!;
-    for (const target of componentEdges[current]) {
-      levels[target] = Math.max(levels[target], levels[current] + 1);
-      indegree[target] -= 1;
-      if (indegree[target] === 0) queue.push(target);
-    }
-  }
-
-  const nodeById = new Map(nodes.map(node => [node.id, node]));
+function assignTypeLayers(nodes: LayoutNode[], edges: LayoutEdge[]) {
   const degree = new Map(nodes.map(node => [node.id, 0]));
   for (const edge of edges) {
     degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1);
     degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1);
   }
-  const layers = new Map<number, string[]>();
-  for (const [id, component] of componentOf) {
-    const level = levels[component];
-    if (!layers.has(level)) layers.set(level, []);
-    layers.get(level)!.push(id);
+  const nodeById = new Map(nodes.map(node => [node.id, node]));
+  const groupOf = new Map<string, number>();
+  TYPE_COLUMN_GROUPS.forEach((types, index) => types.forEach(type => groupOf.set(type, index)));
+  const groups: string[][] = TYPE_COLUMN_GROUPS.map(() => []);
+  const other: string[] = [];
+  for (const node of nodes) {
+    const group = groupOf.get(node.type);
+    (group === undefined ? other : groups[group]).push(node.id);
   }
-  return [...layers].sort((left, right) => left[0] - right[0]).map(([, ids]) => ids.sort((left, right) => {
-    const leftNode = nodeById.get(left);
-    const rightNode = nodeById.get(right);
-    return (degree.get(right) ?? 0) - (degree.get(left) ?? 0)
-      || (typeTieRank.get(leftNode?.type ?? "") ?? 99) - (typeTieRank.get(rightNode?.type ?? "") ?? 99)
-      || (leftNode?.label ?? left).localeCompare(rightNode?.label ?? right, "zh-CN");
-  }));
-}
-
-function reduceLayerCrossings(layers: string[][], edges: LayoutEdge[]) {
-  const neighbors = new Map<string, Set<string>>();
-  for (const layer of layers) layer.forEach(id => neighbors.set(id, new Set()));
-  for (const edge of edges) {
-    neighbors.get(edge.source)?.add(edge.target);
-    neighbors.get(edge.target)?.add(edge.source);
-  }
-  const order = new Map<string, number>();
-  layers.forEach(layer => layer.forEach((id, index) => order.set(id, index)));
-
-  for (let pass = 0; pass < 10; pass += 1) {
-    const sequence = pass % 2 === 0
-      ? layers.map((_, index) => index).slice(1)
-      : layers.map((_, index) => layers.length - 1 - index).slice(0, Math.max(0, layers.length - 1));
-    for (const layerIndex of sequence) {
-      layers[layerIndex].sort((left, right) => {
-        const average = (id: string) => {
-          const values = [...(neighbors.get(id) ?? [])]
-            .filter(neighbor => order.get(neighbor) !== undefined)
-            .map(neighbor => order.get(neighbor)!);
-          return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : order.get(id) ?? 0;
-        };
-        return average(left) - average(right) || (order.get(left) ?? 0) - (order.get(right) ?? 0);
-      });
-      layers[layerIndex].forEach((id, index) => order.set(id, index));
+  const layers: string[][] = [];
+  for (const ids of [...groups, other]) {
+    if (!ids.length) continue;
+    ids.sort((left, right) => (degree.get(right) ?? 0) - (degree.get(left) ?? 0)
+      || (nodeById.get(left)?.label ?? left).localeCompare(nodeById.get(right)?.label ?? right, "zh-CN"));
+    const columnCount = Math.ceil(ids.length / MAX_ROWS_PER_TYPE_COLUMN);
+    const perColumn = Math.ceil(ids.length / columnCount);
+    for (let startIndex = 0; startIndex < ids.length; startIndex += perColumn) {
+      layers.push(ids.slice(startIndex, startIndex + perColumn));
     }
   }
   return layers;
 }
 
-function relationAwareOrdering(layers: string[][], nodes: LayoutNode[], edges: LayoutEdge[]) {
-  const nodeById = new Map(nodes.map(node => [node.id, node]));
-  const order = new Map<string, number>();
-  const edgesByLayer = layers.map(() => [] as LayoutEdge[]);
-  layers.forEach(layer => layer.forEach((id, position) => order.set(id, position)));
-  const layerOf = new Map<string, number>();
-  layers.forEach((layer, layerIndex) => layer.forEach(id => layerOf.set(id, layerIndex)));
+function orderTypeColumns(layers: string[][], edges: LayoutEdge[]) {
+  const neighbors = new Map<string, Array<{ id: string; weight: number }>>();
+  layers.flat().forEach(id => neighbors.set(id, []));
   for (const edge of edges) {
-    const sourceLayer = layerOf.get(edge.source);
-    const targetLayer = layerOf.get(edge.target);
-    if (sourceLayer === undefined || targetLayer === undefined) continue;
-    const index = sourceLayer < targetLayer ? targetLayer : sourceLayer;
-    edgesByLayer[index]?.push(edge);
+    if (edge.source === edge.target) continue;
+    const weight = Math.max(1, edge.weight ?? 1);
+    neighbors.get(edge.source)?.push({ id: edge.target, weight });
+    neighbors.get(edge.target)?.push({ id: edge.source, weight });
   }
-
-  for (let pass = 0; pass < 12; pass += 1) {
+  // Normalised vertical rank lets columns of different heights be compared fairly.
+  const rank = new Map<string, number>();
+  layers.forEach(layer => {
+    const span = Math.max(1, layer.length - 1);
+    layer.forEach((id, index) => rank.set(id, index / span));
+  });
+  for (let pass = 0; pass < 16; pass += 1) {
     const forward = pass % 2 === 0;
-    const indices = forward
-      ? layers.map((_, index) => index).slice(1)
-      : layers.map((_, index) => layers.length - index - 1).slice(0, -1);
-    for (const layerIndex of indices) {
-      const adjacentLayer = forward ? layerIndex - 1 : layerIndex + 1;
-      const linked = new Map<string, Array<{ id: string; rank: number; weight: number }>>();
-      for (const edge of edgesByLayer[Math.max(layerIndex, adjacentLayer)] ?? []) {
-        const current = forward ? edge.target : edge.source;
-        const neighbor = forward ? edge.source : edge.target;
-        if (layerOf.get(current) !== layerIndex || layerOf.get(neighbor) !== adjacentLayer) continue;
-        if (!linked.has(current)) linked.set(current, []);
-        linked.get(current)!.push({
-          id: neighbor,
-          rank: (typeTieRank.get(nodeById.get(neighbor)?.type ?? "") ?? 99) * 100
-            + (order.get(neighbor) ?? 0),
-          weight: Math.max(1, edge.weight ?? 1),
-        });
-      }
-
-      const priorOrder = new Map(layers[layerIndex].map((id, index) => [id, index]));
-      layers[layerIndex].sort((left, right) => {
-        const barycenter = (id: string) => {
-          const neighbors = linked.get(id) ?? [];
-          const weight = neighbors.reduce((sum, item) => sum + item.weight, 0);
-          return weight
-            ? neighbors.reduce((sum, item) => sum + item.rank * item.weight, 0) / weight
-            : (typeTieRank.get(nodeById.get(id)?.type ?? "") ?? 99) * 100
-              + (priorOrder.get(id) ?? 0);
-        };
-        return barycenter(left) - barycenter(right)
-          || (priorOrder.get(left) ?? 0) - (priorOrder.get(right) ?? 0);
+    const sequence = forward
+      ? layers.map((_, index) => index)
+      : layers.map((_, index) => layers.length - 1 - index);
+    for (const layerIndex of sequence) {
+      const layer = layers[layerIndex];
+      const scored = layer.map((id, index) => {
+        let sum = 0;
+        let weight = 0;
+        for (const neighbor of neighbors.get(id) ?? []) {
+          const value = rank.get(neighbor.id);
+          if (value === undefined) continue;
+          sum += value * neighbor.weight;
+          weight += neighbor.weight;
+        }
+        return { id, index, score: weight ? sum / weight : rank.get(id) ?? index };
       });
-      layers[layerIndex].forEach((id, index) => order.set(id, index));
+      scored.sort((left, right) => left.score - right.score || left.index - right.index);
+      scored.forEach((item, index) => { layer[index] = item.id; });
+      const span = Math.max(1, layer.length - 1);
+      layer.forEach((id, index) => rank.set(id, index / span));
     }
   }
   return layers;
@@ -342,7 +234,7 @@ export function computeNetworkLayout(nodes: LayoutNode[], edges: LayoutEdge[]): 
   if (!nodes.length) {
     return { points: new Map(), width: MIN_WIDTH, height: MIN_HEIGHT, crossings: 0, edgeNodeCollisions: 0, nodeOverlaps: 0 };
   }
-  const layers = relationAwareOrdering(reduceLayerCrossings(assignLayers(nodes, edges), edges), nodes, edges);
+  const layers = orderTypeColumns(assignTypeLayers(nodes, edges), edges);
   const optimized = optimizeLayerOrders(layers, nodes, edges);
   return {
     points: optimized.points,
