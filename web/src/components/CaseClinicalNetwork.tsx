@@ -320,7 +320,7 @@ export function CaseClinicalNetwork({
           {addedHerbs.size > 0 && <span><i className="case-clinical-addition-key" />加用药物</span>}
         </div>
         <div className="case-clinical-zoom" role="group" aria-label="调整图谱大小">
-          <button type="button" aria-label="缩小图谱" onClick={() => setZoom(value => value / 1.2)}>−</button>
+          <button type="button" aria-label="缩小图谱" onClick={() => setZoom(value => Math.max(.04, value / 1.2))}>−</button>
           <button type="button" aria-label="复原图谱缩放" onClick={() => { setZoom(1); resetSelection(); }}>{Math.round(zoom * 100)}%</button>
           <button type="button" aria-label="放大图谱" onClick={() => setZoom(value => value * 1.2)}>+</button>
           <button type="button" className="case-clinical-expand" onClick={() => setExpanded(true)}>大图模式</button>
@@ -331,13 +331,13 @@ export function CaseClinicalNetwork({
         {expanded && <div className="case-clinical-expanded-bar">
           <strong>医案实体关系网络 · {mode === "visit" ? visitTitle(currentVisit) : nodeTitle(root)}</strong>
           <div className="case-clinical-zoom" role="group" aria-label="调整图谱大小">
-            <button type="button" aria-label="缩小图谱" onClick={() => setZoom(value => value / 1.2)}>−</button>
+            <button type="button" aria-label="缩小图谱" onClick={() => setZoom(value => Math.max(.04, value / 1.2))}>−</button>
             <button type="button" aria-label="适应窗口" onClick={() => {
               const viewport = canvas.current?.parentElement?.parentElement;
               if (!viewport) return;
               const availableWidth = viewport.clientWidth - 28;
               const availableHeight = viewport.clientHeight - 82;
-              setZoom(Math.min(availableWidth / layout.width, availableHeight / layout.height));
+              setZoom(Math.max(.04, Math.min(availableWidth / layout.width, availableHeight / layout.height)));
               resetSelection();
             }}>适应窗口</button>
             <button type="button" aria-label="复原图谱缩放" onClick={() => { setZoom(1); resetSelection(); }}>{Math.round(zoom * 100)}%</button>
@@ -347,7 +347,7 @@ export function CaseClinicalNetwork({
         </div>}
         <div className="case-clinical-canvas" style={{
           width: `${zoom * 100}%`,
-          minWidth: `${Math.max(870, layout.width)}px`,
+          minWidth: 0,
           aspectRatio: `${layout.width} / ${layout.height}`,
         }}>
           <canvas ref={canvas} width={2 * layout.width} height={2 * layout.height} aria-hidden="true" />
