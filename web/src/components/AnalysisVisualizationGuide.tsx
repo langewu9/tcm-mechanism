@@ -20,10 +20,9 @@ const sections: { title: string; examples: Example[] }[] = [
     { key: "syndrome_heatmap", title: "证候 × 中药立体热图", format: "png", description: "每格对应一对证候和中药，柱高和颜色表示同诊共现次数，便于查找多个证候下频繁出现的药物。" },
     { key: "visit_sankey", title: "相邻诊次证候桑基图", description: "每条流带连接同一病例组在相邻两诊登记的证候组合，宽度表示病例组数。示例展示初诊到二诊。" },
     { key: "visit_heatmap", title: "诊次分层证候热图", description: "按初诊、二诊等分列，以各组证候有效诊次数为分母。每格表示该组登记某证候的比例。" },
-    { key: "clinical_network", title: "病证方药分层图", description: "按病名、证候、方剂和中药分层，连线表示两个条目在同一次诊疗记录中共同登记。" },
   ] },
   { title: "知识图谱与证据网络", examples: [
-    { key: "case_graph", title: "医案知识图谱", description: "从某一病例组或实体开始，沿病例、诊次与证候、方药等字段查看原记录中的关系。正式分析可通过证据表核对来源。" },
+    { key: "case_graph", title: "医案知识图谱", description: "保留抽取到的实体及关系结构，通过动态调整节点位置和连线路径改善可读性，并可在关系明细中核对来源。" },
     { key: "evidence_graph", title: "证候与网络药理证据图", description: "按证候、方剂、中药、成分、靶点和通路查看已登记的关系。正式分析可在来源与关系记录中核对每条边。" },
   ] },
 ];

@@ -111,7 +111,7 @@
 .case-clinical-zoom button:disabled { opacity: .5; cursor: default; }
 .case-clinical-viewport {
   overflow: auto;
-  max-height: 640px;
+  max-height: min(900px, 88vh);
   border: 1px solid #d8e0e7;
   border-radius: 12px;
   background: #fbfcfe;
@@ -158,9 +158,22 @@
   font-weight: 800;
   box-shadow: 0 2px 6px #213b571a;
 }
-.case-clinical-node[data-center="true"] .case-clinical-dot { width: 5.5cqw; background: currentColor; }
-.case-clinical-node[data-center="true"] .case-clinical-dot b { color: #fff; }
 .case-clinical-node[data-addition="true"] .case-clinical-dot { box-shadow: 0 0 0 3px #fbfcfe, 0 0 0 4.5px #ae693e; }
+.case-clinical-layout-note {
+  margin: 0;
+  padding: 8px 11px;
+  border-left: 3px solid #7b9aae;
+  background: #f5f8fa;
+  color: #40576b;
+  font-size: .84rem;
+  line-height: 1.65;
+}
+.case-clinical-layout-stats {
+  margin: 0;
+  color: #5e7182;
+  font-size: .8rem;
+  line-height: 1.55;
+}
 .case-clinical-label {
   position: absolute;
   top: calc(100% + 3px);
@@ -179,6 +192,7 @@
 }
 .case-clinical-network button.case-clinical-node:is(:hover, :focus-visible, [aria-pressed="true"]) { z-index: 5; }
 .case-clinical-node:is(:hover, :focus-visible, [aria-pressed="true"]) .case-clinical-label { max-width: 16em; white-space: normal; }
+.case-clinical-legend .case-clinical-relation-key { width: 18px; height: 3px; border-radius: 2px; }
 .case-clinical-edge {
   z-index: 2;
   padding: 1px 6px;
@@ -197,6 +211,14 @@
 .case-clinical-details { padding: 10px 12px; background: #f8fafb; border: 1px solid #d3e1e7; border-radius: 7px; }
 .case-clinical-details p { margin-block: 4px; }
 .case-clinical-details ul { padding-inline-start: 22px; max-height: 16rem; overflow-y: auto; }
+.case-clinical-details .case-clinical-source-btn {
+  background: transparent;
+  border: 0;
+  color: #25465f;
+  padding: 2px 0;
+  text-align: start;
+  text-decoration: underline;
+}
 .case-clinical-links ul { max-height: 12rem; margin: 6px 0 0; overflow-y: auto; padding-left: 24px; }
 .case-clinical-links button { background: transparent; border: 0; color: #25465f; padding: 3px 0; cursor: pointer; text-align: left; }
 .case-clinical-links button:hover { text-decoration: underline; }
