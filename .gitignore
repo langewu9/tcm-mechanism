@@ -1,0 +1,37 @@
+node_modules/
+.deps/
+.env
+.env.production
+.env.production.*
+!.env.production.example
+runtime/*.db
+runtime/*.db-journal
+uploads/
+/var/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Local runtime data and service logs
+data_cache.db
+*.log
+manual_render/
+backups/
+deploy/certs/*
+!deploy/certs/.gitkeep
+tmp/
+.cache/
+__pycache__/
+*.py[cod]
+*.db-shm
+*.db-wal
+
+# Local model files and weights are provisioned outside source control.
+models/
+
+# React/Vite frontend output
+web/node_modules/
+web/dist/
+/public/r-demo/
+/public/r-public-demo/

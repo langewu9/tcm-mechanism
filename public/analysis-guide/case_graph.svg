@@ -1,0 +1,96 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='792.00pt' height='432.00pt' viewBox='0 0 792.00 432.00'>
+<g class='svglite'>
+<defs>
+  <style type='text/css'><![CDATA[
+    .svglite line, .svglite polyline, .svglite polygon, .svglite path, .svglite rect, .svglite circle {
+      fill: none;
+      stroke: #000000;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-miterlimit: 10.00;
+    }
+    .svglite text {
+      white-space: pre;
+    }
+    .svglite g.glyphgroup path {
+      fill: inherit;
+      stroke: none;
+    }
+  ]]></style>
+</defs>
+<rect width='100%' height='100%' style='stroke: none; fill: #FFFFFF;'/>
+<defs>
+  <clipPath id='cpMC4wMHw3OTIuMDB8MC4wMHw0MzIuMDA='>
+    <rect x='0.00' y='0.00' width='792.00' height='432.00' />
+  </clipPath>
+</defs>
+<g clip-path='url(#cpMC4wMHw3OTIuMDB8MC4wMHw0MzIuMDA=)'>
+<rect x='0.00' y='0.00' width='792.00' height='432.00' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<rect x='39.85' y='65.93' width='712.30' height='296.72' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<line x1='131.70' y1='214.29' x2='263.85' y2='323.95' style='stroke-width: 1.44; stroke: #B8BCC5; stroke-opacity: 0.55; stroke-linecap: butt;' />
+<line x1='131.70' y1='214.29' x2='263.85' y2='104.64' style='stroke-width: 1.44; stroke: #B8BCC5; stroke-opacity: 0.55; stroke-linecap: butt;' />
+<line x1='263.85' y1='323.95' x2='396.00' y2='323.95' style='stroke-width: 1.44; stroke: #B8BCC5; stroke-opacity: 0.55; stroke-linecap: butt;' />
+<line x1='263.85' y1='104.64' x2='396.00' y2='104.64' style='stroke-width: 1.44; stroke: #B8BCC5; stroke-opacity: 0.55; stroke-linecap: butt;' />
+<line x1='263.85' y1='323.95' x2='528.15' y2='323.95' style='stroke-width: 1.44; stroke: #B8BCC5; stroke-opacity: 0.55; stroke-linecap: butt;' />
+<line x1='263.85' y1='104.64' x2='528.15' y2='104.64' style='stroke-width: 1.44; stroke: #B8BCC5; stroke-opacity: 0.55; stroke-linecap: butt;' />
+<line x1='263.85' y1='323.95' x2='660.30' y2='323.95' style='stroke-width: 1.44; stroke: #B8BCC5; stroke-opacity: 0.55; stroke-linecap: butt;' />
+<line x1='263.85' y1='323.95' x2='660.30' y2='214.29' style='stroke-width: 1.44; stroke: #B8BCC5; stroke-opacity: 0.55; stroke-linecap: butt;' />
+<line x1='263.85' y1='104.64' x2='660.30' y2='104.64' style='stroke-width: 1.44; stroke: #B8BCC5; stroke-opacity: 0.55; stroke-linecap: butt;' />
+<polygon points='131.70,222.94 140.34,214.29 131.70,205.65 123.05,214.29 ' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #314B64;' />
+<circle cx='263.85' cy='323.95' r='10.10' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #3976A1;' />
+<circle cx='263.85' cy='104.64' r='9.24' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #3976A1;' />
+<polygon points='396.00,329.69 400.98,321.07 391.02,321.07 ' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #706477;' />
+<polygon points='396.00,110.39 400.98,101.77 391.02,101.77 ' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #706477;' />
+<rect x='524.88' y='320.67' width='6.55' height='6.55' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #9E835D;' />
+<rect x='524.88' y='101.37' width='6.55' height='6.55' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #9E835D;' />
+<rect x='657.03' y='320.67' width='6.55' height='6.55' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #A28A62;' />
+<rect x='657.03' y='211.02' width='6.55' height='6.55' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #A28A62;' />
+<rect x='657.03' y='101.37' width='6.55' height='6.55' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #A28A62;' />
+<text x='263.85' y='310.02' text-anchor='middle' style='font-size: 8.54px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='17.06px' lengthAdjust='spacingAndGlyphs'>初诊</text>
+<text x='263.85' y='90.71' text-anchor='middle' style='font-size: 8.54px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='17.06px' lengthAdjust='spacingAndGlyphs'>二诊</text>
+<text x='131.70' y='200.38' text-anchor='middle' style='font-size: 8.54px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='54.03px' lengthAdjust='spacingAndGlyphs'>演示病例组 01</text>
+<text x='528.15' y='310.09' text-anchor='middle' style='font-size: 8.54px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='34.12px' lengthAdjust='spacingAndGlyphs'>演示方甲</text>
+<text x='528.15' y='90.78' text-anchor='middle' style='font-size: 8.54px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='34.12px' lengthAdjust='spacingAndGlyphs'>演示方丙</text>
+<text x='660.30' y='310.02' text-anchor='middle' style='font-size: 8.54px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='17.06px' lengthAdjust='spacingAndGlyphs'>麦冬</text>
+<text x='660.31' y='200.51' text-anchor='middle' style='font-size: 8.54px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='25.59px' lengthAdjust='spacingAndGlyphs'>五味子</text>
+<text x='660.30' y='90.71' text-anchor='middle' style='font-size: 8.54px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='17.06px' lengthAdjust='spacingAndGlyphs'>丹参</text>
+<text x='396.00' y='310.09' text-anchor='middle' style='font-size: 8.54px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='34.12px' lengthAdjust='spacingAndGlyphs'>气阴两虚</text>
+<text x='396.00' y='90.78' text-anchor='middle' style='font-size: 8.54px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='34.12px' lengthAdjust='spacingAndGlyphs'>痰瘀阻络</text>
+<text x='124.46' y='397.01' style='font-size: 10.00px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='54.38px' lengthAdjust='spacingAndGlyphs'>子图 degree</text>
+<rect x='184.82' y='380.59' width='17.28' height='25.51' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<circle cx='193.46' cy='393.34' r='3.70' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #4E6D9C;' />
+<rect x='219.05' y='380.59' width='17.28' height='25.51' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<circle cx='227.69' cy='393.34' r='6.90' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #4E6D9C;' />
+<rect x='253.29' y='380.59' width='20.53' height='25.51' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<circle cx='263.55' cy='393.34' r='8.22' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #4E6D9C;' />
+<rect x='290.77' y='380.59' width='23.23' height='25.51' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<circle cx='302.39' cy='393.34' r='9.24' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #4E6D9C;' />
+<rect x='330.96' y='380.59' width='25.51' height='25.51' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<circle cx='343.72' cy='393.34' r='10.10' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #4E6D9C;' />
+<text x='208.07' y='396.64' style='font-size: 9.00px;fill: #68707B; font-family: "Noto Sans CJK SC";' textLength='5.00px' lengthAdjust='spacingAndGlyphs'>1</text>
+<text x='242.31' y='396.64' style='font-size: 9.00px;fill: #68707B; font-family: "Noto Sans CJK SC";' textLength='5.00px' lengthAdjust='spacingAndGlyphs'>2</text>
+<text x='279.79' y='396.64' style='font-size: 9.00px;fill: #68707B; font-family: "Noto Sans CJK SC";' textLength='5.00px' lengthAdjust='spacingAndGlyphs'>3</text>
+<text x='319.98' y='396.64' style='font-size: 9.00px;fill: #68707B; font-family: "Noto Sans CJK SC";' textLength='5.00px' lengthAdjust='spacingAndGlyphs'>4</text>
+<text x='362.45' y='396.64' style='font-size: 9.00px;fill: #68707B; font-family: "Noto Sans CJK SC";' textLength='5.00px' lengthAdjust='spacingAndGlyphs'>5</text>
+<text x='391.36' y='392.89' style='font-size: 10.00px;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='40.00px' lengthAdjust='spacingAndGlyphs'>节点类型</text>
+<rect x='437.34' y='380.59' width='17.28' height='17.28' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<polygon points='445.98,395.20 451.95,389.23 445.98,383.25 440.01,389.23 ' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #314B64;' />
+<rect x='484.57' y='380.59' width='17.28' height='17.28' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<rect x='488.99' y='385.00' width='8.44' height='8.44' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #9E835D;' />
+<rect x='531.81' y='380.59' width='17.28' height='17.28' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<rect x='536.23' y='385.00' width='8.44' height='8.44' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #A28A62;' />
+<rect x='579.04' y='380.59' width='17.28' height='17.28' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<polygon points='587.68,396.63 594.10,385.52 581.27,385.52 ' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #706477;' />
+<rect x='626.28' y='380.59' width='17.28' height='17.28' style='stroke-width: 1.16; stroke: none; fill: #FFFFFF;' />
+<circle cx='634.92' cy='389.23' r='4.76' style='stroke-width: 0.99; stroke: #FFFFFF; fill: #3976A1;' />
+<text x='460.60' y='392.52' style='font-size: 9.00px;fill: #68707B; font-family: "Noto Sans CJK SC";' textLength='18.00px' lengthAdjust='spacingAndGlyphs'>病例</text>
+<text x='507.83' y='392.52' style='font-size: 9.00px;fill: #68707B; font-family: "Noto Sans CJK SC";' textLength='18.00px' lengthAdjust='spacingAndGlyphs'>方剂</text>
+<text x='555.07' y='392.52' style='font-size: 9.00px;fill: #68707B; font-family: "Noto Sans CJK SC";' textLength='18.00px' lengthAdjust='spacingAndGlyphs'>中药</text>
+<text x='602.30' y='392.52' style='font-size: 9.00px;fill: #68707B; font-family: "Noto Sans CJK SC";' textLength='18.00px' lengthAdjust='spacingAndGlyphs'>证候</text>
+<text x='649.54' y='392.52' style='font-size: 9.00px;fill: #68707B; font-family: "Noto Sans CJK SC";' textLength='18.00px' lengthAdjust='spacingAndGlyphs'>诊次</text>
+<text x='39.85' y='50.48' style='font-size: 10.00px;fill: #68707B; font-family: "Noto Sans CJK SC";' textLength='94.47px' lengthAdjust='spacingAndGlyphs'>合成数据 · 读图示例</text>
+<text x='39.85' y='30.59' style='font-size: 14.40px; font-weight: bold;fill: #30343B; font-family: "Noto Sans CJK SC";' textLength='86.34px' lengthAdjust='spacingAndGlyphs'>医案知识图谱</text>
+</g>
+</g>
+</svg>
