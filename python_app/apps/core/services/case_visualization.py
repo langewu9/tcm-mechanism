@@ -424,7 +424,7 @@ def _graph_records(rows: list[tuple], *, source: str) -> list[dict]:
         formula_text = data.get("处方")
         formula_text = formula_text if isinstance(formula_text, str) else ""
         findings = {}
-        for field in ("症状标签", "主诉症状", "主要症状体征", "中医诊断依据", "辨证依据"):
+        for field in ("症状标签", "主诉症状", "主要症状体征", "中医诊断依据", "辨证依据", "证候表现"):
             for label in _value_items(data.get(field), field="symptom"):
                 if len(label) <= 24 and label not in {"无", "未见"}:
                     findings[label] = field

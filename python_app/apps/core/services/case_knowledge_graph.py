@@ -47,6 +47,7 @@ CLINICAL_RELATIONS = {
     "differentiation": "辨证分型",
     "manifestation": "临床表现",
     "basis": "辨证依据",
+    "syndrome_manifestation": "临床表虚",
     "treatment": "对应治法",
     "choice": "选用方剂",
     "base": "基础方",
@@ -279,6 +280,9 @@ def _clinical_relations(record, visit_id, concepts, doses, sheet, row, limit):
         for finding, value in terms["symptom"]:
             if value["field"] in {"中医诊断依据", "辨证依据"}:
                 add(finding, syndrome, "basis", [value, syndrome_value], explicit=True)
+        for finding, value in terms["symptom"]:
+            if value["field"] == "证候表现":
+                add(syndrome, finding, "syndrome_manifestation", [syndrome_value, value], explicit=True)
 
     if herbs:
         for formula, value in terms["formula"]:
