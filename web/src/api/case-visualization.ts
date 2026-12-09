@@ -1,4 +1,4 @@
-import { apiRequest } from "./client";
+import { apiRequest, apiRequestBlob } from "./client";
 import type { AnalysisTask, AnalysisTaskSummaryPage } from "./datasets";
 
 export type CaseVisualizationSource = "reference" | "mine";
@@ -125,3 +125,6 @@ export async function getAllCaseGraphPages<T>(
 }
 export const getCaseVisualizationHistory = () =>
   apiRequest<AnalysisTaskSummaryPage>("/api/v1/research/analysis-tasks/summaries/?page=1&task_type=case_visualization");
+
+export const exportCaseGraph = (taskId: number) =>
+  apiRequestBlob(`/api/v1/research/case-visualizations/${taskId}/graph/export/`);

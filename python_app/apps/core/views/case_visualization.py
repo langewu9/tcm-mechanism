@@ -304,3 +304,43 @@ class CaseVisualizationView(APIView):
         mark_sensitive_access(request, operation="case_visualization.create", action="analyze", resources=resources)
         response_task = AnalysisTask.objects.defer("result").get(pk=saved.pk)
         return Response(AnalysisTaskSerializer(response_task).data, status=status.HTTP_201_CREATED)
+
+
+class CaseVisualizationExportView(APIView):
+    """Stream full graph JSON for download; only called on explicit user request."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, task_id):
+        import json
+        from django.http import StreamingHttpResponse
+        task = AnalysisTask.objects.filter(
+            pk=task_id,
+            task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
+            status=AnalysisTask.Status.SUCCEEDED,
+        )
+        if not request.user.is_superuser:
+            task = task.filter(owner=request.user)
+        task = task.first()
+        if task is None:
+            from rest_framework.exceptions import NotFound
+            raise NotFound("该医案图谱不存在或无权访问。")
+        result = task.result if isinstance(task.result, dict) else {}
+        if result.get("view") != "relations":
+            from rest_framework.exceptions import NotFound
+            raise NotFound("该分析任务不包含实体关系图谱。")
+        mark_sensitive_access(
+            request,
+            operation="case_visualization.export",
+            action="download",
+            resources=[task],
+        )
+        payload = json.dumps(result, ensure_ascii=False, default=str)
+        filename = f"case-graph-{task.pk}.json"
+        response = StreamingHttpResponse(
+            (payload,),
+            content_type="application/json; charset=utf-8",
+        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["Content-Length"] = str(len(payload.encode("utf-8")))
+        return response

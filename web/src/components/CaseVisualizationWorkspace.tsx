@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { BarChart3, BookOpen, GitFork, Network, Pill, Workflow } from "lucide-react";
+import { BarChart3, BookOpen, Download, GitFork, Network, Pill, Workflow } from "lucide-react";
 import { ApiError } from "../api/client";
 import {
-  createCaseVisualization, getAllCaseGraphPages, getCaseVisualizationHistory, getCaseVisualizationMetadata,
+  createCaseVisualization, exportCaseGraph, getAllCaseGraphPages, getCaseVisualizationHistory, getCaseVisualizationMetadata,
   type CaseGraphEdge, type CaseGraphNode, type CaseKnowledgeGraph, type CaseVisualizationField,
   type CaseVisualizationMetadata, type CaseVisualizationRequest, type CaseVisualizationSource, type ClinicalGraphEdge,
 } from "../api/case-visualization";
@@ -263,7 +263,21 @@ function CaseResultWorkspace({ task }: { task: AnalysisTask }) {
             <Metric label="实体" value={number(result.entityCount)} />
             <Metric label="实体关联" value={number(result.relationshipCount)} />
           </div>
-          {asText(result.method) && <p className="notice-info leading-7">{asText(result.method)}</p>}
+          <div className="flex justify-end">
+            <button className="btn btn-secondary" type="button" onClick={() => {
+              void exportCaseGraph(task.id).then(blob => {
+                const url = URL.createObjectURL(blob);
+                const anchor = document.createElement("a");
+                anchor.href = url;
+                anchor.download = `case-graph-${task.id}.json`;
+                document.body.appendChild(anchor);
+                anchor.click();
+                anchor.remove();
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+              });
+            }}><Download size={15} />导出完整图谱 JSON</button>
+          </div>
+          {asText(result.method) && !asText(result.method).includes("唯一中心") && <p className="notice-info leading-7">{asText(result.method)}</p>}
           {graphLoading && <p className="section-help" role="status">正在加载所选范围关系…</p>}
           {graphError && <div className="flex flex-wrap items-center gap-3">
             <p className="notice-error" role="alert">{graphError}</p>
