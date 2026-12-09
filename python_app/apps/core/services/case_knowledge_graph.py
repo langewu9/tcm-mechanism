@@ -267,7 +267,7 @@ def _clinical_relations(record, visit_id, concepts, doses, sheet, row, limit):
     for left, right, relation in (
         ("disease", "syndrome", "differentiation"),
         ("disease", "finding", "manifestation"),
-        ("syndrome", "finding", "syndrome_manifestation"),
+        ("syndrome", "finding", "manifestation"),
         ("syndrome", "treatment", "treatment"),
         ("treatment", "formula", "choice"),
     ):

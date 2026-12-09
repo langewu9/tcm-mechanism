@@ -24,6 +24,7 @@ const relationColors: Record<string, string> = {
   differentiation: "#6f4a91",
   manifestation: "#9b4966",
   basis: "#8d5b44",
+  syndrome_manifestation: "#c27a2c",
   treatment: "#2b755a",
   choice: "#9b6037",
   base: "#a54137",
@@ -71,6 +72,7 @@ export function CaseClinicalNetwork({ graph }: { graph: CaseKnowledgeGraph }) {
   const [selectedEdge, setSelectedEdge] = useState("");
   const [listLimit, setListLimit] = useState(30);
   const [zoom, setZoom] = useState(1);
+  const [expanded, setExpanded] = useState(false);
 
   const { nodes, visitRows, entityOptions, visitOptions, caseByVisit, visitByPrescription } = useMemo(() => {
     const nodes = new Map(graph.nodes.map(node => [node.id, node]));
@@ -135,9 +137,23 @@ export function CaseClinicalNetwork({ graph }: { graph: CaseKnowledgeGraph }) {
   const scopeRows = useMemo(() => mode === "entity"
     ? (graph.clinicalEdges ?? []).filter(edge => edge.source === root || edge.target === root)
     : visitRows.get(currentVisit) ?? [], [graph, mode, root, visitRows, currentVisit]);
+  const displayGroups = useMemo(() => {
+    const groups = groupEdges(scopeRows);
+    for (const edge of graph.clinicalEdges ?? []) {
+      if (edge.type !== "basis") continue;
+      if (mode === "entity" && edge.source !== root && edge.target !== root) continue;
+      const key = JSON.stringify([edge.source, edge.target, edge.type, edge.explicit]);
+      const group = groups.find(item => JSON.stringify([item.source, item.target, item.type, item.explicit]) === key);
+      if (group) continue;
+      groups.push({ ...edge, rows: [edge] });
+    }
+    return groups;
+  }, [scopeRows, graph.clinicalEdges, mode, root]);
   const relationTypes = useMemo(() => [...new Map(scopeRows.map(edge => [edge.type, edge.label]))]
     .sort((left, right) => left[1].localeCompare(right[1], "zh-CN")), [scopeRows]);
-  const filteredRows = useMemo(() => scopeRows.filter(edge => !relation || edge.type === relation), [scopeRows, relation]);
+  const filteredRows = useMemo(() => displayGroups
+    .flatMap(group => group.rows)
+    .filter(edge => !relation || edge.type === relation), [displayGroups, relation]);
   const filteredGroups = useMemo(() => groupEdges(filteredRows), [filteredRows]);
   const layoutNodes = useMemo<LayoutNode[]>(() => {
     const ids = new Set(filteredGroups.flatMap(edge => [edge.source, edge.target]));
@@ -171,6 +187,20 @@ export function CaseClinicalNetwork({ graph }: { graph: CaseKnowledgeGraph }) {
   }])).values()], [filteredGroups]);
   const addedHerbs = useMemo(() => new Set(filteredGroups.filter(edge => edge.type === "addition").map(edge => edge.target)), [filteredGroups]);
   const adjacent = new Set(filteredGroups.flatMap(edge => [edge.source, edge.target]));
+
+  useEffect(() => {
+    if (!expanded) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setExpanded(false);
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [expanded]);
 
   useEffect(() => {
     const context = canvas.current?.getContext("2d");
@@ -261,23 +291,31 @@ export function CaseClinicalNetwork({ graph }: { graph: CaseKnowledgeGraph }) {
           {addedHerbs.size > 0 && <span><i className="case-clinical-addition-key" />加用药物</span>}
         </div>
         <div className="case-clinical-zoom" role="group" aria-label="调整图谱大小">
-          <button type="button" aria-label="缩小图谱" disabled={zoom <= .75} onClick={() => setZoom(value => value - .25)}>−</button>
+          <button type="button" aria-label="缩小图谱" onClick={() => setZoom(value => value / 1.2)}>−</button>
           <button type="button" aria-label="复原图谱缩放" onClick={() => { setZoom(1); resetSelection(); }}>{Math.round(zoom * 100)}%</button>
-          <button type="button" aria-label="放大图谱" disabled={zoom >= 1.75} onClick={() => setZoom(value => value + .25)}>+</button>
+          <button type="button" aria-label="放大图谱" onClick={() => setZoom(value => value * 1.2)}>+</button>
+          <button type="button" className="case-clinical-expand" onClick={() => setExpanded(true)}>大图模式</button>
         </div>
       </div>
       {mode === "visit" && <p className="section-help"><strong>当前诊次</strong> · {visitTitle(currentVisit)}</p>}
-      <p className="case-clinical-layout-note">
-        {mode === "visit"
-          ? `当前显示该诊次的全部 ${filteredGroups.length} 条原始关系和 ${layoutNodes.length} 个实体。`
-          : `当前范围是与“${nodeTitle(root)}”直接相连的 ${filteredGroups.length} 条原始关系。多跳关系需沿节点继续展开，不会改写成直接同诊关系。`}
-        布局按实际拓扑自动分层，并通过重心排序、邻位交换和曲线路由减少交叉。
-      </p>
-      <p className="case-clinical-layout-stats">
-        检测到 {routing.crossings} 个边交叉、{routing.edgeNodeCollisions} 处边穿节点、{layout.nodeOverlaps} 处节点碰撞。
-        {routing.crossings > 0 && " 复杂非平面拓扑中的少量交叉无法完全消除。"}
-      </p>
-      <div className="case-clinical-viewport" tabIndex={0} aria-label="可滚动的图谱画布">
+      <div className={`case-clinical-viewport${expanded ? " is-expanded" : ""}`} tabIndex={0} aria-label="可滚动的图谱画布">
+        {expanded && <div className="case-clinical-expanded-bar">
+          <strong>医案实体关系网络 · {mode === "visit" ? visitTitle(currentVisit) : nodeTitle(root)}</strong>
+          <div className="case-clinical-zoom" role="group" aria-label="调整图谱大小">
+            <button type="button" aria-label="缩小图谱" onClick={() => setZoom(value => value / 1.2)}>−</button>
+            <button type="button" aria-label="适应窗口" onClick={() => {
+              const viewport = canvas.current?.parentElement?.parentElement;
+              if (!viewport) return;
+              const availableWidth = viewport.clientWidth - 28;
+              const availableHeight = viewport.clientHeight - 82;
+              setZoom(Math.min(availableWidth / layout.width, availableHeight / layout.height));
+              resetSelection();
+            }}>适应窗口</button>
+            <button type="button" aria-label="复原图谱缩放" onClick={() => { setZoom(1); resetSelection(); }}>{Math.round(zoom * 100)}%</button>
+            <button type="button" aria-label="放大图谱" onClick={() => setZoom(value => value * 1.2)}>+</button>
+            <button type="button" className="case-clinical-close-expanded" onClick={() => setExpanded(false)}>返回结果</button>
+          </div>
+        </div>}
         <div className="case-clinical-canvas" style={{
           width: `${zoom * 100}%`,
           minWidth: `${Math.max(870, layout.width)}px`,
