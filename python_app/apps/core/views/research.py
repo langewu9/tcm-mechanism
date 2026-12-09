@@ -464,6 +464,8 @@ class AnalysisTaskViewSet(SensitiveReadAuditMixin, viewsets.ReadOnlyModelViewSet
             )
         else:
             queryset = queryset.prefetch_related("source_releases")
+            if self.action == "retrieve":
+                queryset = queryset.defer("input_parameters", "result")
         if not self.request.user.is_superuser:
             queryset = queryset.filter(owner=self.request.user)
         return queryset
@@ -472,6 +474,13 @@ class AnalysisTaskViewSet(SensitiveReadAuditMixin, viewsets.ReadOnlyModelViewSet
     @action(detail=False, methods=["get"], serializer_class=AnalysisTaskSummarySerializer)
     def summaries(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
+
+    def retrieve(self, request, *args, **kwargs):
+        task = self.get_object()
+        if task.task_type == AnalysisTask.TaskType.CASE_VISUALIZATION:
+            task.input_parameters = {}
+            return Response(self.get_serializer(task).data)
+        return super().retrieve(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="visualizations")
     def visualizations(self, request, pk=None):

@@ -35,6 +35,7 @@ export type CaseGraphEdge = {
 };
 export type ClinicalGraphEdge = CaseGraphEdge & { visitId: string; explicit: boolean };
 export type CaseKnowledgeGraph = {
+  taskId?: number;
   schemaVersion: string;
   scope: string;
   scopeLabel: string;
@@ -64,9 +65,63 @@ export type CaseVisualizationRequest = {
   cluster_count?: number;
 };
 
+export type CaseGraphCollection = "nodes" | "edges" | "clinicalEdges";
+export type CaseGraphPage<T> = {
+  taskId: number;
+  collection: CaseGraphCollection;
+  mode: "index" | "visit" | "entity";
+  key?: string;
+  offset: number;
+  limit: number;
+  count: number;
+  hasMore: boolean;
+  results: T[];
+  nodes: CaseGraphNode[];
+};
+
 export const getCaseVisualizationMetadata = (source: CaseVisualizationSource, category = "") =>
   apiRequest<CaseVisualizationMetadata>(`/api/v1/research/case-visualizations/?source=${source}${category ? `&category=${encodeURIComponent(category)}` : ""}`);
 export const createCaseVisualization = (input: CaseVisualizationRequest) =>
   apiRequest<AnalysisTask>("/api/v1/research/case-visualizations/", { method: "POST", body: input });
+export type CaseGraphPageOptions = {
+  offset?: number;
+  limit?: number;
+  mode?: "index" | "visit" | "entity";
+  key?: string;
+  query?: string;
+  entityType?: string;
+  entitiesOnly?: boolean;
+  evidence?: boolean;
+};
+export const getCaseGraphPage = <T>(taskId: number, collection: CaseGraphCollection, options: CaseGraphPageOptions = {}) => {
+  const { offset = 0, limit = 500, mode = "index", key, query, entityType, entitiesOnly = false, evidence = false } = options;
+  const search = new URLSearchParams({ collection, offset: String(offset), limit: String(limit), mode });
+  if (key) search.set("key", key);
+  if (query) search.set("query", query);
+  if (entityType) search.set("entity_type", entityType);
+  if (entitiesOnly) search.set("entities_only", "true");
+  if (evidence) search.set("evidence", "true");
+  return apiRequest<CaseGraphPage<T>>(
+    `/api/v1/research/case-visualizations/${taskId}/graph/?${search.toString()}`,
+  );
+};
+/** Reads every page of one collection. Callers keep the scope small: one visit, one entity or the visit index. */
+export async function getAllCaseGraphPages<T>(
+  taskId: number,
+  collection: CaseGraphCollection,
+  options: Omit<CaseGraphPageOptions, "offset" | "limit"> = {},
+) {
+  const results: T[] = [];
+  const nodes = new Map<string, CaseGraphNode>();
+  let offset = 0;
+  while (true) {
+    const page = await getCaseGraphPage<T>(taskId, collection, { ...options, offset, limit: 500 });
+    results.push(...page.results);
+    page.nodes.forEach(node => nodes.set(node.id, node));
+    offset += page.results.length;
+    if (!page.hasMore || page.results.length === 0) break;
+  }
+  return { results, nodes: [...nodes.values()] };
+}
 export const getCaseVisualizationHistory = () =>
   apiRequest<AnalysisTaskSummaryPage>("/api/v1/research/analysis-tasks/summaries/?page=1&task_type=case_visualization");

@@ -315,6 +315,7 @@ class AnalysisTaskSerializer(serializers.ModelSerializer):
     requested_by_username = serializers.CharField(
         source="created_by.username", read_only=True, allow_null=True
     )
+    result = serializers.SerializerMethodField()
 
     class Meta:
         model = AnalysisTask
@@ -339,6 +340,19 @@ class AnalysisTaskSerializer(serializers.ModelSerializer):
             "finished_at",
         ]
         read_only_fields = fields
+
+    def get_result(self, obj):
+        if obj.task_type == AnalysisTask.TaskType.CASE_VISUALIZATION:
+            result = getattr(obj, "result", {})
+            result = result if isinstance(result, dict) else {}
+            if result.get("view") == "relations" and isinstance(result.get("nodes"), list):
+                summary = {
+                    key: value for key, value in result.items()
+                    if key not in {"nodes", "edges", "clinicalEdges", "serializedBytes"}
+                }
+                summary["graphDataDeferred"] = True
+                return summary
+        return obj.result
 
 
 class AnalysisTaskSummarySerializer(serializers.ModelSerializer):

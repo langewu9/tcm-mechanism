@@ -39,6 +39,65 @@ class CaseVisualizationMetadataQuerySerializer(serializers.Serializer):
     category = serializers.ChoiceField(choices=("", *CaseCorpusDocument.Category.values), default="")
 
 
+class CaseGraphPageQuerySerializer(serializers.Serializer):
+    collection = serializers.ChoiceField(choices=("nodes", "edges", "clinicalEdges"))
+    offset = serializers.IntegerField(min_value=0, default=0)
+    limit = serializers.IntegerField(min_value=1, max_value=500, default=250)
+    mode = serializers.ChoiceField(choices=("index", "visit", "entity"), default="index")
+    key = serializers.CharField(required=False, allow_blank=False, max_length=160)
+    query = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    entity_type = serializers.CharField(required=False, allow_blank=True, max_length=64)
+    evidence = serializers.BooleanField(default=False)
+    entities_only = serializers.BooleanField(default=False)
+
+
+ENTITY_TYPE_ORDER = {kind: rank for rank, kind in enumerate((
+    "western_diagnosis", "tcm_diagnosis", "syndrome", "treatment", "prescription",
+    "formula", "herb", "tongue", "pulse", "symptom",
+))}
+
+
+def _rank_entities(nodes, result):
+    """Keep entities that appear in clinical relations, ordered like the original entity picker."""
+    visits_by_entity = {}
+    for edge in result.get("clinicalEdges", []):
+        if not isinstance(edge, dict):
+            continue
+        for endpoint in (edge.get("source"), edge.get("target")):
+            visits_by_entity.setdefault(endpoint, set()).add(edge.get("visitId"))
+    entities = [
+        node for node in nodes
+        if node.get("type") not in {"case", "visit"} and node.get("id") in visits_by_entity
+    ]
+    return sorted(entities, key=lambda node: (
+        ENTITY_TYPE_ORDER.get(node.get("type"), 99),
+        -len(visits_by_entity[node.get("id")]),
+        str(node.get("label", "")),
+    ))
+
+
+def _with_case_labels(nodes, result):
+    """Name the owning case on visit nodes so a page can label visits without loading every edge."""
+    visit_ids = {node.get("id") for node in nodes if node.get("type") == "visit"}
+    if not visit_ids:
+        return nodes
+    case_labels = {
+        node.get("id"): node.get("label")
+        for node in result.get("nodes", [])
+        if isinstance(node, dict) and node.get("type") == "case"
+    }
+    case_by_visit = {
+        edge.get("target"): case_labels.get(edge.get("source"))
+        for edge in result.get("edges", [])
+        if isinstance(edge, dict) and edge.get("type") == "has_visit" and edge.get("target") in visit_ids
+    }
+    return [
+        {**node, "properties": {**(node.get("properties") or {}), "病例": case_by_visit[node["id"]]}}
+        if case_by_visit.get(node.get("id")) else node
+        for node in nodes
+    ]
+
+
 class CaseVisualizationUnavailableAPI(APIException):
     status_code = 503
     default_code = "CASE_VISUALIZATION_UNAVAILABLE"
@@ -51,7 +110,9 @@ class CaseVisualizationView(APIView):
     permission_classes = [IsAuthenticated]
 
     @extend_schema(operation_id="case_visualization_metadata", responses=OpenApiTypes.OBJECT)
-    def get(self, request):
+    def get(self, request, task_id=None):
+        if task_id is not None:
+            return self._get_graph_page(request, task_id)
         params = CaseVisualizationMetadataQuerySerializer(data={
             "source": request.query_params.get("source", "reference"),
             "category": request.query_params.get("category", ""),
@@ -65,6 +126,141 @@ class CaseVisualizationView(APIView):
             return Response(result)
         except CaseVisualizationUnavailable as exc:
             raise CaseVisualizationUnavailableAPI(str(exc)) from exc
+
+    @extend_schema(operation_id="case_visualization_graph_page", responses=OpenApiTypes.OBJECT)
+    def _get_graph_page(self, request, task_id):
+        task = AnalysisTask.objects.filter(
+            pk=task_id,
+            task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
+            status=AnalysisTask.Status.SUCCEEDED,
+        )
+        if not request.user.is_superuser:
+            task = task.filter(owner=request.user)
+        task = task.first()
+        if task is None:
+            from rest_framework.exceptions import NotFound
+            raise NotFound("该医案图谱不存在或无权访问。")
+        result = task.result if isinstance(task.result, dict) else {}
+        if result.get("view") != "relations":
+            from rest_framework.exceptions import NotFound
+            raise NotFound("该分析任务不包含实体关系图谱。")
+
+        params = CaseGraphPageQuerySerializer(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        collection = params.validated_data["collection"]
+        offset = params.validated_data["offset"]
+        limit = params.validated_data["limit"]
+        mode = params.validated_data["mode"]
+        key = params.validated_data.get("key")
+        query = params.validated_data.get("query", "").strip()
+        entity_type = params.validated_data.get("entity_type", "")
+        include_evidence = params.validated_data["evidence"]
+        entities_only = params.validated_data["entities_only"]
+        rows = result.get(collection, [])
+        if not isinstance(rows, list):
+            rows = []
+        if mode == "index":
+            filtered_rows = [
+                node for node in rows
+                if isinstance(node, dict)
+                and (not entity_type or node.get("type") == entity_type)
+                and (not query or query.casefold() in str(node.get("label", "")).casefold())
+            ] if collection == "nodes" else []
+            if entities_only:
+                filtered_rows = _rank_entities(filtered_rows, result)
+            page = filtered_rows[offset:offset + limit]
+            node_page = page if include_evidence else [
+                {key: value for key, value in node.items() if key != "evidence"}
+                for node in page
+            ]
+            page = node_page
+            count = len(filtered_rows)
+            has_more = offset + len(page) < count
+        else:
+            if not key:
+                raise serializers.ValidationError({"key": "按实体或诊次加载时必须提供 key。"})
+            node_rows = result.get("nodes", [])
+            node_map = {
+                node.get("id"): node for node in node_rows
+                if isinstance(node, dict) and isinstance(node.get("id"), str)
+            }
+            if collection == "nodes":
+                page = node_rows[offset:offset + limit]
+                if not include_evidence:
+                    page = [
+                        {field: value for field, value in node.items() if field != "evidence"}
+                        for node in page
+                    ]
+                return Response({
+                    "taskId": task.pk,
+                    "collection": collection,
+                    "mode": mode,
+                    "key": key,
+                    "offset": offset,
+                    "limit": limit,
+                    "count": len(node_rows),
+                    "hasMore": offset + len(page) < len(node_rows),
+                    "results": page,
+                    "nodes": page,
+                })
+            if mode == "visit":
+                edge_key = "visitId" if collection == "clinicalEdges" else None
+                scoped_rows = [
+                    edge for edge in rows
+                    if isinstance(edge, dict) and (
+                        edge.get(edge_key) == key if edge_key
+                        else edge.get("source") == key or edge.get("target") == key
+                    )
+                ]
+            else:
+                if key not in node_map:
+                    raise serializers.ValidationError({"key": "所选实体不存在。"})
+                scoped_rows = [
+                    edge for edge in rows
+                    if isinstance(edge, dict)
+                    and (edge.get("source") == key or edge.get("target") == key)
+                ]
+            page = scoped_rows[offset:offset + limit]
+            selected_ids = {key}
+            selected_ids.update(
+                endpoint
+                for edge in page
+                for endpoint in (edge.get("source"), edge.get("target"))
+                if isinstance(endpoint, str)
+            )
+            node_page = [
+                node_map[node_id]
+                for node_id in selected_ids
+                if node_id in node_map
+                and (mode != "entity" or node_id == key or node_map[node_id].get("type") not in {"case", "visit"})
+            ]
+            if not include_evidence:
+                node_page = [
+                    {field: value for field, value in node.items() if field != "evidence"}
+                    for node in node_page
+                ]
+            if not include_evidence:
+                page = [
+                    {field: value for field, value in edge.items() if field != "evidence"}
+                    for edge in page
+                ]
+            count = len(scoped_rows)
+            has_more = offset + len(page) < count
+        if collection == "nodes":
+            page = _with_case_labels(page, result)
+        node_page = _with_case_labels(node_page, result)
+        return Response({
+            "taskId": task.pk,
+            "collection": collection,
+            "mode": mode,
+            "key": key,
+            "offset": offset,
+            "limit": limit,
+            "count": count,
+            "hasMore": has_more,
+            "results": page,
+            "nodes": node_page,
+        })
 
     @extend_schema(request=CaseVisualizationRequestSerializer, responses=AnalysisTaskSerializer)
     def post(self, request):
@@ -106,4 +302,5 @@ class CaseVisualizationView(APIView):
                 owner=request.user, archived_at__isnull=True,
             ).only("id", "owner_id")[:250])
         mark_sensitive_access(request, operation="case_visualization.create", action="analyze", resources=resources)
-        return Response(AnalysisTaskSerializer(saved).data, status=status.HTTP_201_CREATED)
+        response_task = AnalysisTask.objects.defer("result").get(pk=saved.pk)
+        return Response(AnalysisTaskSerializer(response_task).data, status=status.HTTP_201_CREATED)

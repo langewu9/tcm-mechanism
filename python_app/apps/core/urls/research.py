@@ -17,6 +17,7 @@ urlpatterns = [
     path("assistant/", ResearchAssistantView.as_view(), name="research-assistant"),
     path("text-analysis/", TextAnalysisView.as_view(), name="text-analysis"),
     path("case-visualizations/", CaseVisualizationView.as_view(), name="case-visualizations"),
+    path("case-visualizations/<int:task_id>/graph/", CaseVisualizationView.as_view(), name="case-visualization-graph"),
     path("", include(router.urls)),
     path(
         "analysis-artifacts/<int:pk>/download/",

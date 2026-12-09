@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { BarChart3, BookOpen, GitFork, Network, Pill, Workflow } from "lucide-react";
 import { ApiError } from "../api/client";
 import {
-  createCaseVisualization, getCaseVisualizationHistory, getCaseVisualizationMetadata,
-  type CaseKnowledgeGraph, type CaseVisualizationField, type CaseVisualizationMetadata, type CaseVisualizationRequest, type CaseVisualizationSource,
+  createCaseVisualization, getAllCaseGraphPages, getCaseVisualizationHistory, getCaseVisualizationMetadata,
+  type CaseGraphEdge, type CaseGraphNode, type CaseKnowledgeGraph, type CaseVisualizationField,
+  type CaseVisualizationMetadata, type CaseVisualizationRequest, type CaseVisualizationSource, type ClinicalGraphEdge,
 } from "../api/case-visualization";
 import { getAnalysisTask, type AnalysisTask, type AnalysisTaskSummary } from "../api/datasets";
 import { RAnalysisGallery } from "./RAnalysisGallery";
@@ -115,7 +116,7 @@ function AnalysisResults({ task }: { task: AnalysisTask }) {
       </div>
       <p className="notice-info leading-7">{asText(result.method)}</p>
       {Array.isArray(graph.clinicalEdges)
-        ? <CaseClinicalNetwork graph={graph} />
+        ? <CaseClinicalNetwork graph={graph} taskId={task.id} />
         : <p className="section-help">此历史任务保存的是诊次图。重新生成知识图谱即可查看实体关系网络。</p>}
       {graph?.nodes && graph?.edges
         ? <details className="case-clinical-source" open={graph.clinicalEdges ? undefined : true}>
@@ -189,15 +190,92 @@ function AnalysisResults({ task }: { task: AnalysisTask }) {
   </section>;
 }
 
+type ScopedGraph = Pick<CaseKnowledgeGraph, "nodes" | "edges" | "clinicalEdges">;
+const emptyScope: ScopedGraph = { nodes: [], edges: [], clinicalEdges: [] };
+
 function CaseResultWorkspace({ task }: { task: AnalysisTask }) {
   const result = asRecord(task.result);
-  const hasCharts = Object.values(asRecord(result.charts)).some(chart =>
+  const isGraph = result.view === "relations";
+  const hasCharts = !isGraph && Object.values(asRecord(result.charts)).some(chart =>
     Array.isArray(chart) ? chart.length > 0 : Object.values(asRecord(chart)).some(value => Array.isArray(value) ? value.length > 0 : Boolean(value)));
-  const [view, setView] = useState(hasCharts && result.view !== "relations" ? "charts" : "details");
-  if (!hasCharts) return <AnalysisResults task={task} />;
+  const [view, setView] = useState(hasCharts && !isGraph ? "charts" : "details");
+  const [scoped, setScoped] = useState<ScopedGraph>(emptyScope);
+  const [graphLoading, setGraphLoading] = useState(false);
+  const [graphError, setGraphError] = useState("");
+  const scopeRequest = useRef(0);
+  const lastScope = useRef<{ mode: "visit" | "entity"; key: string } | null>(null);
+
+  useEffect(() => {
+    setView(hasCharts && !isGraph ? "charts" : "details");
+    scopeRequest.current += 1;
+    lastScope.current = null;
+    setScoped(emptyScope);
+    setGraphLoading(false);
+    setGraphError("");
+  }, [hasCharts, isGraph, task.id]);
+
+  // Loads only the relations of the selected visit or entity. A newer selection discards older responses.
+  const loadScopedGraph = useCallback(async (mode: "visit" | "entity", key: string) => {
+    const requestId = ++scopeRequest.current;
+    lastScope.current = { mode, key };
+    setGraphLoading(true);
+    setGraphError("");
+    try {
+      const [edges, clinicalEdges] = await Promise.all([
+        mode === "visit"
+          ? getAllCaseGraphPages<CaseGraphEdge>(task.id, "edges", { mode, key })
+          : Promise.resolve({ results: [] as CaseGraphEdge[], nodes: [] as CaseGraphNode[] }),
+        getAllCaseGraphPages<ClinicalGraphEdge>(task.id, "clinicalEdges", { mode, key, evidence: true }),
+      ]);
+      if (requestId !== scopeRequest.current) return;
+      const nodes = new Map<string, CaseGraphNode>();
+      [...edges.nodes, ...clinicalEdges.nodes].forEach(node => nodes.set(node.id, node));
+      setScoped({ nodes: [...nodes.values()], edges: edges.results, clinicalEdges: clinicalEdges.results });
+    } catch {
+      if (requestId === scopeRequest.current) setGraphError("所选范围的图谱关系加载失败，请重试。");
+    } finally {
+      if (requestId === scopeRequest.current) setGraphLoading(false);
+    }
+  }, [task.id]);
+
+  const graph = useMemo<CaseKnowledgeGraph>(() => ({
+    ...(asRecord(task.result) as unknown as CaseKnowledgeGraph),
+    taskId: task.id,
+    ...scoped,
+  }), [scoped, task.id, task.result]);
+
+  if (!hasCharts && !isGraph) return <AnalysisResults task={task} />;
   return <SubviewTabs label="医案分析结果" value={view} onChange={setView} keepMounted views={[
-    { key: "charts", label: "R 图表", content: <RAnalysisGallery taskId={task.id} /> },
-    { key: "details", label: result.view === "relations" ? "实体关系网络" : "统计与明细", content: <AnalysisResults task={task} /> },
+    ...(hasCharts ? [{ key: "charts", label: "R 图表", content: <RAnalysisGallery taskId={task.id} /> }] : []),
+    {
+      key: "details",
+      label: isGraph ? "实体关系网络" : "统计与明细",
+      content: isGraph
+        ? <section className="panel space-y-4 p-5" aria-label="医案知识图谱结果">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div><h3 className="text-xl font-bold">医案知识图谱</h3>
+              <p className="mt-1 text-sm leading-6 text-ink/65">{asText(result.summary)}</p></div>
+            <span className="status-badge status-success">已保存 · #{task.id}</span>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Metric label="病例组" value={number(result.caseCount)} />
+            <Metric label="纳入诊次" value={number(result.includedVisitCount)} />
+            <Metric label="实体" value={number(result.entityCount)} />
+            <Metric label="实体关联" value={number(result.relationshipCount)} />
+          </div>
+          {asText(result.method) && <p className="notice-info leading-7">{asText(result.method)}</p>}
+          {graphLoading && <p className="section-help" role="status">正在加载所选范围关系…</p>}
+          {graphError && <div className="flex flex-wrap items-center gap-3">
+            <p className="notice-error" role="alert">{graphError}</p>
+            <button className="btn btn-secondary" type="button" onClick={() => {
+              const scope = lastScope.current;
+              if (scope) void loadScopedGraph(scope.mode, scope.key);
+            }}>重试加载</button>
+          </div>}
+          <CaseClinicalNetwork key={task.id} graph={graph} taskId={task.id} loading={graphLoading} onScopeChange={loadScopedGraph} />
+        </section>
+        : <AnalysisResults task={task} />,
+    },
   ]} />;
 }
 

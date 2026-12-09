@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CaseKnowledgeGraph, ClinicalGraphEdge } from "../api/case-visualization";
+import { getAllCaseGraphPages, getCaseGraphPage, type CaseGraphNode } from "../api/case-visualization";
 import {
   computeNetworkLayout,
   placeEdgeLabels,
@@ -32,19 +33,6 @@ const relationColors: Record<string, string> = {
   composition: "#33758b",
   addition: "#b3772f",
 };
-const typeRank = new Map([
-  ["western_diagnosis", 0],
-  ["tcm_diagnosis", 1],
-  ["syndrome", 2],
-  ["treatment", 3],
-  ["prescription", 4],
-  ["formula", 5],
-  ["herb", 6],
-  ["tongue", 7],
-  ["pulse", 8],
-  ["symptom", 9],
-]);
-
 type GroupedEdge = ClinicalGraphEdge & { rows: ClinicalGraphEdge[] };
 
 function groupEdges(rows: ClinicalGraphEdge[]) {
@@ -61,7 +49,17 @@ function groupEdges(rows: ClinicalGraphEdge[]) {
 
 
 
-export function CaseClinicalNetwork({ graph }: { graph: CaseKnowledgeGraph }) {
+export function CaseClinicalNetwork({
+  graph,
+  taskId,
+  loading = false,
+  onScopeChange,
+}: {
+  graph: CaseKnowledgeGraph;
+  taskId: number;
+  loading?: boolean;
+  onScopeChange?: (mode: "visit" | "entity", key: string) => void;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [mode, setMode] = useState<"entity" | "visit">("visit");
   const [query, setQuery] = useState("");
@@ -73,9 +71,47 @@ export function CaseClinicalNetwork({ graph }: { graph: CaseKnowledgeGraph }) {
   const [listLimit, setListLimit] = useState(30);
   const [zoom, setZoom] = useState(1);
   const [expanded, setExpanded] = useState(false);
+  const [visitIndex, setVisitIndex] = useState<CaseGraphNode[]>([]);
+  const [visitIndexLoading, setVisitIndexLoading] = useState(true);
+  const [visitIndexError, setVisitIndexError] = useState("");
+  const [entitySearchResults, setEntitySearchResults] = useState<CaseGraphNode[]>([]);
+  const [entitySearchLoading, setEntitySearchLoading] = useState(false);
+  const [entitySearchError, setEntitySearchError] = useState("");
 
-  const { nodes, visitRows, entityOptions, visitOptions, caseByVisit, visitByPrescription } = useMemo(() => {
-    const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+  // The picker only needs visit nodes. Each one carries its case label from the server.
+  useEffect(() => {
+    let active = true;
+    setVisitIndexLoading(true);
+    setVisitIndexError("");
+    getAllCaseGraphPages<CaseGraphNode>(taskId, "nodes", { mode: "index", entityType: "visit" })
+      .then(page => {
+        if (!active) return;
+        const caseLabel = (node: CaseGraphNode) => String(node.properties["病例"] ?? "");
+        setVisitIndex([...page.results].sort((left, right) => caseLabel(left).localeCompare(caseLabel(right), "zh-CN")
+          || Number(left.properties["诊次序号"] ?? 9999) - Number(right.properties["诊次序号"] ?? 9999)
+          || Number(left.properties["来源行"] ?? 0) - Number(right.properties["来源行"] ?? 0)));
+      })
+      .catch(() => { if (active) setVisitIndexError("病例诊次列表加载失败，请刷新页面重试。"); })
+      .finally(() => { if (active) setVisitIndexLoading(false); });
+    return () => { active = false; };
+  }, [taskId]);
+
+  useEffect(() => {
+    if (mode !== "entity") return;
+    let active = true;
+    setEntitySearchLoading(true);
+    setEntitySearchError("");
+    const timer = window.setTimeout(() => {
+      getCaseGraphPage<CaseGraphNode>(taskId, "nodes", { mode: "index", query: query.trim(), entitiesOnly: true, limit: 500 })
+        .then(page => { if (active) setEntitySearchResults(page.results); })
+        .catch(() => { if (active) setEntitySearchError("实体搜索失败，请重试。"); })
+        .finally(() => { if (active) setEntitySearchLoading(false); });
+    }, 140);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [mode, query, taskId]);
+
+  const { nodes, visitRows, caseByVisit, visitByPrescription } = useMemo(() => {
+    const nodes = new Map([...visitIndex, ...entitySearchResults, ...graph.nodes].map(node => [node.id, node]));
     const caseByVisit = new Map<string, string>();
     const visitByPrescription = new Map<string, string>();
     for (const edge of graph.edges) {
@@ -83,31 +119,13 @@ export function CaseClinicalNetwork({ graph }: { graph: CaseKnowledgeGraph }) {
       if (edge.type === "has_prescription") visitByPrescription.set(edge.target, edge.source);
     }
     const visitRows = new Map<string, ClinicalGraphEdge[]>();
-    const entityVisits = new Map<string, Set<string>>();
     for (const edge of graph.clinicalEdges ?? []) {
       if (!nodes.has(edge.source) || !nodes.has(edge.target)) continue;
       if (!visitRows.has(edge.visitId)) visitRows.set(edge.visitId, []);
       visitRows.get(edge.visitId)!.push(edge);
-      for (const id of [edge.source, edge.target]) {
-        if (!entityVisits.has(id)) entityVisits.set(id, new Set());
-        entityVisits.get(id)!.add(edge.visitId);
-      }
     }
-    const entityOptions = [...entityVisits.keys()].flatMap(id => nodes.get(id) ?? [])
-      .filter(node => node.type !== "case" && node.type !== "visit")
-      .sort((left, right) => (typeRank.get(left.type) ?? 99) - (typeRank.get(right.type) ?? 99)
-        || entityVisits.get(right.id)!.size - entityVisits.get(left.id)!.size
-        || left.label.localeCompare(right.label, "zh-CN"));
-    const visitOptions = graph.nodes.filter(node => node.type === "visit" && visitRows.has(node.id))
-      .sort((left, right) => {
-        const leftCase = nodes.get(caseByVisit.get(left.id) ?? "")?.label ?? String(left.properties["病例"] ?? "");
-        const rightCase = nodes.get(caseByVisit.get(right.id) ?? "")?.label ?? String(right.properties["病例"] ?? "");
-        return leftCase.localeCompare(rightCase, "zh-CN")
-          || Number(left.properties["诊次序号"] ?? 9999) - Number(right.properties["诊次序号"] ?? 9999)
-          || Number(left.properties["来源行"] ?? 0) - Number(right.properties["来源行"] ?? 0);
-      });
-    return { nodes, visitRows, entityOptions, visitOptions, caseByVisit, visitByPrescription };
-  }, [graph]);
+    return { nodes, visitRows, caseByVisit, visitByPrescription };
+  }, [entitySearchResults, graph, visitIndex]);
 
   const caseName = (visitId: string) => nodes.get(caseByVisit.get(visitId) ?? "")?.label
     ?? (() => {
@@ -131,9 +149,18 @@ export function CaseClinicalNetwork({ graph }: { graph: CaseKnowledgeGraph }) {
     return node.label;
   };
 
-  const matches = entityOptions.filter(node => node.label.includes(query.trim()));
+  // An entity chosen from a node ("以此实体为中心") stays selectable even when it is outside the search page.
+  const pinnedEntity = !query.trim() && entity && !entitySearchResults.some(node => node.id === entity) ? nodes.get(entity) : undefined;
+  const matches = pinnedEntity ? [pinnedEntity, ...entitySearchResults] : entitySearchResults;
   const root = matches.find(node => node.id === entity)?.id ?? matches[0]?.id ?? "";
-  const currentVisit = visitRows.has(visit) ? visit : visitOptions[0]?.id ?? "";
+  const currentVisit = visitIndex.some(node => node.id === visit) ? visit : visitIndex[0]?.id ?? "";
+  // Keep the latest callback in a ref so a parent re-render does not trigger another load.
+  const scopeChange = useRef(onScopeChange);
+  useEffect(() => { scopeChange.current = onScopeChange; });
+  const scopeKey = mode === "visit" ? currentVisit : root;
+  useEffect(() => {
+    if (scopeKey) scopeChange.current?.(mode, scopeKey);
+  }, [mode, scopeKey]);
   const scopeRows = useMemo(() => mode === "entity"
     ? (graph.clinicalEdges ?? []).filter(edge => edge.source === root || edge.target === root)
     : visitRows.get(currentVisit) ?? [], [graph, mode, root, visitRows, currentVisit]);
@@ -270,12 +297,14 @@ export function CaseClinicalNetwork({ graph }: { graph: CaseKnowledgeGraph }) {
         <label className="form-label">搜索实体<input className="field" type="search" value={query} placeholder="输入病名、证型、方剂、处方或中药"
           onChange={event => { setQuery(event.target.value); resetFilters(); }} /></label>
         <label className="form-label">中心实体<select className="field" value={root} onChange={event => { setEntity(event.target.value); resetFilters(); }}>
-          {!matches.length && <option value="">没有匹配实体</option>}
+          {entitySearchLoading && <option value="">正在搜索实体…</option>}
+          {!entitySearchLoading && !matches.length && <option value="">没有匹配实体</option>}
           {matches.slice(0, 150).concat(matches.findIndex(node => node.id === root) >= 150 ? matches.filter(node => node.id === root) : []).map(node =>
             <option key={node.id} value={node.id}>{kinds[node.type]?.label ?? node.typeLabel} · {node.label}</option>)}
         </select></label>
       </> : <label className="form-label">病例与诊次<select className="field" value={currentVisit} onChange={event => openVisit(event.target.value)}>
-        {visitOptions.map(node => <option key={node.id} value={node.id}>{visitTitle(node.id)}</option>)}
+        {visitIndexLoading && <option value="">正在读取病例诊次…</option>}
+        {visitIndex.map(node => <option key={node.id} value={node.id}>{visitTitle(node.id)}</option>)}
       </select></label>}
       <label className="form-label">关系类型<select className="field" value={relation} onChange={event => { setRelation(event.target.value); resetSelection(); setListLimit(30); }}>
         <option value="">全部原始关系</option>
@@ -389,6 +418,8 @@ export function CaseClinicalNetwork({ graph }: { graph: CaseKnowledgeGraph }) {
         </button></li>)}</ul>
         {listLimit < filteredGroups.length && <button type="button" onClick={() => setListLimit(limit => limit + 30)}>显示更多关系</button>}
       </details>
-    </> : <p className="section-help">{mode === "entity" ? "该实体当前没有直接关系。" : "当前诊次没有可展示的结构化关系。"}</p>}
+    </> : <p className="section-help" role="status">{loading || visitIndexLoading || entitySearchLoading
+      ? "正在加载所选范围关系…"
+      : visitIndexError || entitySearchError || (mode === "entity" ? "该实体当前没有直接关系。" : "当前诊次没有可展示的结构化关系。")}</p>}
   </section>;
 }
