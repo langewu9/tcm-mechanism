@@ -45,7 +45,7 @@ RELATION_LABELS = {
 
 CLINICAL_RELATIONS = {
     "differentiation": "辨证分型",
-    "manifestation": "临床表现",
+    "manifestation": "临床表虚",
     "basis": "辨证依据",
     "syndrome_manifestation": "临床表虚",
     "treatment": "对应治法",

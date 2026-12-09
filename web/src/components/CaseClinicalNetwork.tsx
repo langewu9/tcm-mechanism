@@ -22,9 +22,9 @@ const kinds: Record<string, { label: string; color: string }> = {
 };
 const relationColors: Record<string, string> = {
   differentiation: "#6f4a91",
-  manifestation: "#9b4966",
+  manifestation: "#b35b45",
   basis: "#8d5b44",
-  syndrome_manifestation: "#c27a2c",
+  syndrome_manifestation: "#b35b45",
   treatment: "#2b755a",
   choice: "#9b6037",
   base: "#a54137",

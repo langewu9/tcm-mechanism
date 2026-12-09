@@ -170,6 +170,61 @@ function reduceLayerCrossings(layers: string[][], edges: LayoutEdge[]) {
   return layers;
 }
 
+function relationAwareOrdering(layers: string[][], nodes: LayoutNode[], edges: LayoutEdge[]) {
+  const nodeById = new Map(nodes.map(node => [node.id, node]));
+  const order = new Map<string, number>();
+  const edgesByLayer = layers.map(() => [] as LayoutEdge[]);
+  layers.forEach(layer => layer.forEach((id, position) => order.set(id, position)));
+  const layerOf = new Map<string, number>();
+  layers.forEach((layer, layerIndex) => layer.forEach(id => layerOf.set(id, layerIndex)));
+  for (const edge of edges) {
+    const sourceLayer = layerOf.get(edge.source);
+    const targetLayer = layerOf.get(edge.target);
+    if (sourceLayer === undefined || targetLayer === undefined) continue;
+    const index = sourceLayer < targetLayer ? targetLayer : sourceLayer;
+    edgesByLayer[index]?.push(edge);
+  }
+
+  for (let pass = 0; pass < 12; pass += 1) {
+    const forward = pass % 2 === 0;
+    const indices = forward
+      ? layers.map((_, index) => index).slice(1)
+      : layers.map((_, index) => layers.length - index - 1).slice(0, -1);
+    for (const layerIndex of indices) {
+      const adjacentLayer = forward ? layerIndex - 1 : layerIndex + 1;
+      const linked = new Map<string, Array<{ id: string; rank: number; weight: number }>>();
+      for (const edge of edgesByLayer[Math.max(layerIndex, adjacentLayer)] ?? []) {
+        const current = forward ? edge.target : edge.source;
+        const neighbor = forward ? edge.source : edge.target;
+        if (layerOf.get(current) !== layerIndex || layerOf.get(neighbor) !== adjacentLayer) continue;
+        if (!linked.has(current)) linked.set(current, []);
+        linked.get(current)!.push({
+          id: neighbor,
+          rank: (typeTieRank.get(nodeById.get(neighbor)?.type ?? "") ?? 99) * 100
+            + (order.get(neighbor) ?? 0),
+          weight: Math.max(1, edge.weight ?? 1),
+        });
+      }
+
+      const priorOrder = new Map(layers[layerIndex].map((id, index) => [id, index]));
+      layers[layerIndex].sort((left, right) => {
+        const barycenter = (id: string) => {
+          const neighbors = linked.get(id) ?? [];
+          const weight = neighbors.reduce((sum, item) => sum + item.weight, 0);
+          return weight
+            ? neighbors.reduce((sum, item) => sum + item.rank * item.weight, 0) / weight
+            : (typeTieRank.get(nodeById.get(id)?.type ?? "") ?? 99) * 100
+              + (priorOrder.get(id) ?? 0);
+        };
+        return barycenter(left) - barycenter(right)
+          || (priorOrder.get(left) ?? 0) - (priorOrder.get(right) ?? 0);
+      });
+      layers[layerIndex].forEach((id, index) => order.set(id, index));
+    }
+  }
+  return layers;
+}
+
 function positionsFor(layers: string[][]) {
   const maxRows = Math.max(1, ...layers.map(layer => layer.length));
   const width = Math.max(MIN_WIDTH, 2 * MARGIN_X + (layers.length - 1) * COLUMN_WIDTH);
@@ -287,7 +342,7 @@ export function computeNetworkLayout(nodes: LayoutNode[], edges: LayoutEdge[]): 
   if (!nodes.length) {
     return { points: new Map(), width: MIN_WIDTH, height: MIN_HEIGHT, crossings: 0, edgeNodeCollisions: 0, nodeOverlaps: 0 };
   }
-  const layers = reduceLayerCrossings(assignLayers(nodes, edges), edges);
+  const layers = relationAwareOrdering(reduceLayerCrossings(assignLayers(nodes, edges), edges), nodes, edges);
   const optimized = optimizeLayerOrders(layers, nodes, edges);
   return {
     points: optimized.points,
@@ -356,7 +411,7 @@ export function routeNetworkEdges(
 ) {
   const pairGroups = new Map<string, LayoutEdge[]>();
   for (const edge of edges) {
-    const key = JSON.stringify([edge.source, edge.target].sort());
+    const key = JSON.stringify([edge.source, edge.target, edge.source === edge.target]);
     if (!pairGroups.has(key)) pairGroups.set(key, []);
     pairGroups.get(key)!.push(edge);
   }
@@ -365,7 +420,7 @@ export function routeNetworkEdges(
     const sourcePoint = positions.get(edge.source);
     const targetPoint = positions.get(edge.target);
     if (!sourcePoint || !targetPoint) continue;
-    const pair = pairGroups.get(JSON.stringify([edge.source, edge.target].sort())) ?? [edge];
+    const pair = pairGroups.get(JSON.stringify([edge.source, edge.target, edge.source === edge.target])) ?? [edge];
     const pairIndex = pair.findIndex(item => item.id === edge.id);
     const baseOffset = (pairIndex - (pair.length - 1) / 2) * 11;
     const dx = targetPoint.x - sourcePoint.x;
@@ -395,7 +450,13 @@ export function routeNetworkEdges(
         points,
         angle: Math.atan2(end.y - points[points.length - 2].y, end.x - points[points.length - 2].x),
       };
-      const score = nodeHits * 1_000_000 + crossings * 25_000 + pathLength(points);
+      const routeCollisions = routed.reduce((count, other) => {
+        const sameDirection = edge.source === other.source && edge.target === other.target;
+        const reverseDirection = edge.source === other.target && edge.target === other.source;
+        return count + Number(sameDirection || reverseDirection);
+      }, 0);
+      const score = nodeHits * 1_000_000 + crossings * 25_000
+        + routeCollisions * 8_000 + pathLength(points);
       if (score < bestScore) {
         best = candidate;
         bestScore = score;
@@ -423,21 +484,29 @@ function overlaps(first: Box, second: Box) {
 export function placeEdgeLabels(edges: RoutedEdge[], nodes: LayoutNode[], positions: Map<string, Point>, selected?: string) {
   const used: Box[] = nodes.flatMap(node => {
     const point = positions.get(node.id);
-    return point ? [{ x: point.x, y: point.y + 22, width: 150, height: 72 }] : [];
+    return point ? [{ x: point.x, y: point.y, width: 168, height: 76 }] : [];
   });
   const prioritized = [...edges].sort((left, right) => Number(right.id === selected) - Number(left.id === selected));
   const labels = new Map<string, Point>();
   for (const edge of prioritized) {
     const width = Math.min(190, Math.max(48, [...edge.label].length * 14 + 18));
-    for (const fraction of [.5, .42, .58, .34, .66, .26, .74]) {
+    let bestPoint: Point | undefined;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (const fraction of [.5, .42, .58, .34, .66, .26, .74, .18, .82]) {
       const index = Math.max(1, Math.min(edge.points.length - 2, Math.round(fraction * (edge.points.length - 1))));
       const point = edge.points[index];
       const box = { x: point.x, y: point.y, width, height: 24 };
-      if (used.some(item => overlaps(box, item))) continue;
-      used.push(box);
-      labels.set(edge.id, point);
-      break;
+      const collisions = used.reduce((count, item) => count + Number(overlaps(box, item)), 0);
+      const score = collisions * 10_000 + Math.abs(fraction - .5) * 100;
+      if (score < bestScore) {
+        bestScore = score;
+        bestPoint = point;
+      }
     }
+    if (!bestPoint) continue;
+    const box = { x: bestPoint.x, y: bestPoint.y, width, height: 24 };
+    used.push(box);
+    labels.set(edge.id, bestPoint);
   }
   return labels;
 }
