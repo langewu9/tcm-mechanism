@@ -75,6 +75,18 @@ class CaseGraphPrescriptionTests(SimpleTestCase):
         self.assertNotIn("人参", {types[e["target"]]["label"] for e in rows if e["type"] == "composition"})
 
 
+    def test_addition_reason_can_be_an_explicit_observation_in_the_comment(self):
+        data = {
+            "诊次": "一诊", "主诉": "活动后胸闷", "处方": "补肺汤加减",
+            "方药（含剂量）": "薤白10g，丹参15g",
+            "按语点评": "胸闷，加薤白通阳行气。因血瘀，加用丹参。",
+        }
+        graph = build_case_knowledge_graph(_graph_records([("ref:2", "医案", data)], source="reference"), "医案")
+        names = {node["id"]: node["label"] for node in graph["nodes"]}
+        basis = [e for e in graph["clinicalEdges"] if e["type"] == "addition_basis"]
+        self.assertEqual([(names[e["source"]], names[e["target"]]) for e in basis], [("胸闷", "薤白")])
+        self.assertEqual(basis[0]["evidence"][0]["value"], "胸闷，加薤白")
+
     def test_reference_case_identity_is_shared_but_visit_origins_are_distinct(self):
         group = "PF-0123456789abcdef"
         data = {"诊次": "一诊", "病例组（去标识）": group}

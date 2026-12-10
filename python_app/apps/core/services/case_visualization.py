@@ -541,6 +541,14 @@ def _graph_records(rows: list[tuple], *, source: str, workbook_name: str = "") -
 ADDITION_CUE = re.compile(r"加用|加入|另加|再加|加(?!减|味|重|剧|强|量|大|倍)")
 CONDITIONAL_ADDITION = re.compile(r"若|倘若|假如|可酌|可以|建议|考虑|未予|未加|不可")
 ADDITION_SEPARATOR = re.compile(r"\s*[、，,及和与]\s*")
+ADDITION_EXPLICIT_FINDING = re.compile(
+    r"(?:因(?:见|有|其)?|针对|为(?:缓解|治疗|改善))\s*(?P<finding>[\u4e00-\u9fff]{2,16}?)"
+    r"(?:患者|者)?\s*[，,]?\s*$"
+)
+ADDITION_ADJACENT_FINDING = re.compile(
+    r"(?:^|[，,、])\s*(?P<finding>[\u4e00-\u9fff]{2,12}?)(?:患者|者)?\s*[，,]\s*$"
+)
+OBSERVATION_FIELDS = ("症状标签", "主诉症状", "主要症状体征", "主诉", "现病史", "体格检查", "辅助检查")
 
 
 def _added_names(tail, name_pattern):
@@ -557,12 +565,31 @@ def _added_names(tail, name_pattern):
     return names, end
 
 
+def _recorded_finding(prefix, before, data, findings):
+    match = before.search(prefix) if before else None
+    if match:
+        return match, match["finding"] or match["finding_as_condition"], None
+    match = ADDITION_EXPLICIT_FINDING.search(prefix) or ADDITION_ADJACENT_FINDING.search(prefix)
+    if not match:
+        return None, None, None
+    finding = match["finding"]
+    if finding in findings:
+        return match, finding, None
+    # A phrase in the addition note becomes a finding only if this visit also records it.
+    for field in OBSERVATION_FIELDS:
+        value = data.get(field)
+        if isinstance(value, str) and finding in value:
+            return match, finding, field
+    return None, None, None
+
+
 def _recorded_additions(data, herbs, findings):
     if not herbs:
         return {}, {}
     herb_terms = "|".join(re.escape(name) for name in sorted(herbs, key=lambda item: (-len(item), item)))
     name_pattern = re.compile(
-        rf"\s*(?P<herb>{herb_terms})(?=$|[\s、，,及和与()\d。；;]|各|以|为|用于|针对)"
+        rf"\s*(?P<herb>{herb_terms})(?=$|[\s、，,及和与()\d。；;]|各|以|为|用于|针对"
+        r"|养阴|通阳|利湿|健脾|益气|润肺|止咳|化痰|祛痰|散结|宣肺|行气|敛肺|补益|清热|泻火)"
     )
     finding_terms = "|".join(re.escape(name) for name in sorted(findings, key=lambda item: (-len(item), item)))
     before = after = None
@@ -585,7 +612,7 @@ def _recorded_additions(data, herbs, findings):
                 prefix = sentence[:cue.start()]
                 if CONDITIONAL_ADDITION.search(prefix) or re.search(r"可(?:适当|选择)?\s*$", prefix):
                     continue
-                explicit_before = before.search(prefix) if before else None
+                explicit_before, finding_before, observation = _recorded_finding(prefix, before, data, findings)
                 if (
                     field == "按语点评" and cue.group() == "加" and not explicit_before
                     and not re.search(r"[汤丸散饮方]\s*$", prefix)
@@ -599,8 +626,9 @@ def _recorded_additions(data, herbs, findings):
                 for herb in names:
                     additions.setdefault(herb, (field, sentence[cue.start():end]))
                     if explicit_before:
-                        finding = explicit_before["finding"] or explicit_before["finding_as_condition"]
-                        bases.setdefault(herb, {}).setdefault(finding, (field, sentence[explicit_before.start():end]))
+                        if observation:
+                            findings.setdefault(finding_before, observation)
+                        bases.setdefault(herb, {}).setdefault(finding_before, (field, sentence[explicit_before.start():end]))
                     if explicit_after:
                         finding = explicit_after["finding"]
                         bases.setdefault(herb, {}).setdefault(finding, (field, sentence[cue.start():end + explicit_after.end()]))
