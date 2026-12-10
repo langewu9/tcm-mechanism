@@ -229,6 +229,17 @@
 .case-clinical-edge[data-addition="true"] { border-color: #efdbce; color: #874b2c; background: #fff9f4; }
 .case-clinical-edge:is(:hover, :focus-visible, [aria-pressed="true"]) { z-index: 4; background: #dcecf5; color: #183c56; }
 .case-clinical-network [data-dim="true"]:not(:hover, :focus-visible) { opacity: .32; }
+.case-clinical-current-visit { margin: 5px 0 10px; }
+.case-clinical-current-visit p { margin: 0 0 3px; }
+.case-clinical-origin {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: #536376;
+  font-size: .8rem;
+  overflow-wrap: anywhere;
+}
+.case-clinical-origin a { color: var(--color-cinnabar); text-decoration: underline; }
 .case-clinical-details { padding: 10px 12px; background: #f8fafb; border: 1px solid #d3e1e7; border-radius: 7px; }
 .case-clinical-details p { margin-block: 4px; }
 .case-clinical-details ul { padding-inline-start: 22px; max-height: 16rem; overflow-y: auto; }

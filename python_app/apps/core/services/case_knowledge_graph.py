@@ -207,16 +207,19 @@ def build_case_knowledge_graph(records: list[dict], sheet_name: str, *, formula_
             case_ids[group_key] = case_id
         else:
             case_id = case_ids[group_key]
-        case_label = f"病例 {int(case_id.split(':')[1]):04d}"
+        provenance = record.get("provenance") or {}
+        case_key = provenance.get("病例主标识")
+        case_label = case_key or f"病例 {int(case_id.split(':')[1]):04d}"
         case_evidence = _evidence(record_sheet, row_number, "病例组")
         case_node = ensure_term("case", case_label,
-                                {"性别": record.get("sex"), "年龄分组": record.get("age")},
+                                {"性别": record.get("sex"), "年龄分组": record.get("age"), "病例主标识": case_key},
                                 case_evidence, case_id)
         visit_id = f"visit:{visit_number:05d}"
         ordinal = record["ordinal"]
         visit_stage = f"第 {ordinal} 诊" if ordinal is not None else "诊次未标注"
         visit_label = f"{visit_stage} · {record_sheet} 第 {row_number} 行"
-        visit_node = ensure_term("visit", visit_label, {"诊次序号": record["ordinal"], "来源行": row_number},
+        visit_node = ensure_term("visit", visit_label,
+                                 {"诊次序号": record["ordinal"], "来源行": row_number, **provenance},
                                  _evidence(record_sheet, row_number, "诊次"), visit_id)
         add_edge(case_node, visit_node, "has_visit", evidence=_evidence(record_sheet, row_number, "诊次"))
 

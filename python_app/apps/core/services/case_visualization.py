@@ -10,9 +10,10 @@ from itertools import combinations
 from django.core.cache import cache
 from django.db import OperationalError, ProgrammingError
 from django.db.models import Q
+from django.db.models.fields.json import KeyTextTransform
 
-from apps.case_rag.models import CaseCorpusDocument
-from apps.case_rag.services import active_release
+from apps.case_rag.models import CaseCorpusDocument, RagCorpusRelease
+from apps.case_rag.services import CORPUS_SLUG, active_release
 from apps.core.models import EvidenceRelation, KnowledgeEntity, MedicalCase
 from apps.core.services.case_analysis_figures import DOSE, formula_names, prescription_herbs
 from apps.core.services.case_knowledge_graph import MAX_GRAPH_VISITS, build_case_knowledge_graph
@@ -403,13 +404,74 @@ def _visit_ordinal(value: object) -> int | None:
     return None
 
 
-def _graph_records(rows: list[tuple], *, source: str) -> list[dict]:
+def _reference_visit_origin(record_id, sheet, workbook, document_id, group):
+    # Import keeps a de-identified case-group key; the original visit number may contain a name.
+    case_key = group if isinstance(group, str) and re.fullmatch(r"PF-[0-9a-f]{16}", group) else record_id
+    result = {
+        "病例主标识": case_key,
+        "来源记录编号": record_id,
+        "来源表": sheet,
+        "来源文件": re.split(r"[/\\]", workbook or "")[-1],
+        "参考医案ID": document_id,
+    }
+    return {key: value for key, value in result.items() if value}
+
+
+def legacy_reference_visit_origins(source, nodes):
+    """Recover provenance only from the exact saved corpus version and verified row order."""
+    if not isinstance(source, dict) or source.get("key") != "reference":
+        return {}
+    if not source.get("version") or not source.get("checksumSha256"):
+        return {}
+    indexed = {}
+    for node in nodes:
+        match = re.fullmatch(r"visit:(\d{5})", node.get("id", ""))
+        if not match or (node.get("properties") or {}).get("来源记录编号"):
+            continue
+        index = int(match.group(1)) - 1
+        if 0 <= index < MAX_GRAPH_VISITS:
+            indexed[index] = node
+    if not indexed:
+        return {}
+    try:
+        release = RagCorpusRelease.objects.using("case_rag").filter(
+            corpus_slug=CORPUS_SLUG, version=source["version"], checksum_sha256=source["checksumSha256"],
+        ).only("id", "workbook_name").first()
+        if release is None:
+            return {}
+        records = CaseCorpusDocument.objects.using("case_rag").filter(release=release)
+        if source.get("category"):
+            records = records.filter(category=source["category"])
+        start, stop = min(indexed), max(indexed) + 1
+        ordered = records.annotate(group=KeyTextTransform("病例组（去标识）", "structured_data")).order_by(
+            "source_sheet", "source_record_id",
+        ).values_list("source_record_id", "source_sheet", "source_workbook", "pk", "group")[start:stop]
+        origins = {}
+        for index, (record_id, sheet, workbook, document_id, group) in enumerate(ordered, start):
+            visit = indexed.get(index)
+            if visit is None:
+                continue
+            row = re.search(r"(\d+)$", record_id)
+            source_row = int(row.group(1)) if row else index + 1
+            if not any(
+                entry.get("sheet") == (sheet or "医案库") and entry.get("row") == source_row
+                for entry in visit.get("evidence", []) if isinstance(entry, dict)
+            ):
+                continue
+            origins[visit["id"]] = _reference_visit_origin(record_id, sheet, workbook or release.workbook_name, document_id, group)
+        return origins
+    except (OperationalError, ProgrammingError):
+        # A saved graph can still use its stored evidence without its archived corpus database.
+        return {}
+
+
+def _graph_records(rows: list[tuple], *, source: str, workbook_name: str = "") -> list[dict]:
     records = []
     for index, row in enumerate(rows, start=1):
         if source == "reference":
-            source_record_id, source_sheet, structured_data = row
+            source_record_id, source_sheet, structured_data = row[:3]
         else:
-            _private_record_id, structured_data = row
+            private_record_id, structured_data = row
             source_sheet = "个人医案"
             source_record_id = ""
         data = structured_data if isinstance(structured_data, dict) else {}
@@ -417,6 +479,14 @@ def _graph_records(rows: list[tuple], *, source: str) -> list[dict]:
         explicit_group = isinstance(group, str) and bool(group.strip())
         group_key = group.strip() if explicit_group else f"record:{index}"
         ordinal = _visit_ordinal(data.get("诊次"))
+        provenance = {}
+        if source == "reference" and len(row) > 4:
+            document_id, workbook = row[3:5]
+            provenance = _reference_visit_origin(
+                source_record_id, source_sheet, workbook or workbook_name, document_id, group if explicit_group else None,
+            )
+        elif source == "mine":
+            provenance = {"病例主标识": f"个人医案 {private_record_id}", "个人医案ID": private_record_id}
 
         row_match = re.search(r"(\d+)$", str(source_record_id))
         source_row = int(row_match.group(1)) if row_match else index
@@ -446,6 +516,7 @@ def _graph_records(rows: list[tuple], *, source: str) -> list[dict]:
             "case_group": group_key,
             "explicit_group": explicit_group,
             "ordinal": ordinal,
+            "provenance": provenance,
             "source_row": source_row,
             "source_sheet": source_sheet or "医案库",
             "sex": sex,
@@ -581,7 +652,7 @@ def _knowledge_graph(*, user, source: str, category: str = "") -> tuple[dict, di
                 queryset = queryset.filter(category=category)
             total_count = queryset.count()
             rows = list(queryset.order_by("source_sheet", "source_record_id").values_list(
-                "source_record_id", "source_sheet", "structured_data",
+                "source_record_id", "source_sheet", "structured_data", "pk", "source_workbook",
             )[:MAX_GRAPH_VISITS])
             metadata = {
                 "key": "reference", "label": release.name, "version": release.version,
@@ -600,7 +671,7 @@ def _knowledge_graph(*, user, source: str, category: str = "") -> tuple[dict, di
     except (OperationalError, ProgrammingError) as exc:
         raise CaseVisualizationUnavailable("医案库暂不可用，请确认数据库服务正常。") from exc
 
-    records = _graph_records(rows, source=source)
+    records = _graph_records(rows, source=source, workbook_name=release.workbook_name if source == "reference" else "")
     if not records:
         raise CaseVisualizationUnavailable("当前数据范围内没有可构建图谱的医案记录。")
     sheets = sorted({record["source_sheet"] for record in records})

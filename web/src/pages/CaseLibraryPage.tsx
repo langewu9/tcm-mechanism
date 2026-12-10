@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { BookOpen, Search } from "lucide-react";
 import { SubviewTabs } from "../components/SubviewTabs";
 import { ApiError } from "../api/client";
@@ -11,17 +11,19 @@ const message = (error: unknown) => error instanceof ApiError ? error.message : 
 
 export function CaseLibraryPage() {
   const [view, setView] = useState("reference");
+  const [searchParams] = useSearchParams();
+  const record = (searchParams.get("record") ?? "").slice(0, 160);
   return <section className="case-library-page"><div className="page-heading"><div className="page-heading-copy"><h1 className="page-title">医案库</h1></div><Link to="/assistant" className="btn btn-secondary">医案检索与问答</Link></div>
     <SubviewTabs value={view} onChange={setView} label="医案工作区" keepMounted={false} views={[
-      { key: "reference", label: "参考医案库", content: <ReferenceCaseLibrary /> },
+      { key: "reference", label: "参考医案库", content: <ReferenceCaseLibrary key={record} initialQuery={record} /> },
       { key: "personal", label: "我的医案", content: <CasesPage embedded /> },
     ]} />
   </section>;
 }
 
-function ReferenceCaseLibrary() {
-  const [input, setInput] = useState("");
-  const [query, setQuery] = useState({ q: "", category: "" as CaseCategory, page: 1 });
+function ReferenceCaseLibrary({ initialQuery }: { initialQuery: string }) {
+  const [input, setInput] = useState(initialQuery);
+  const [query, setQuery] = useState({ q: initialQuery, category: "" as CaseCategory, page: 1 });
   const [data, setData] = useState<CaseCorpusPage | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [detail, setDetail] = useState<ReferenceCase | null>(null);

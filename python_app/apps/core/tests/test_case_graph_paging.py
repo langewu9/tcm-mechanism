@@ -10,6 +10,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 from rest_framework.throttling import ScopedRateThrottle
 
+from apps.case_rag.models import CaseCorpusDocument, RagCorpusRelease
 from apps.core.models import AnalysisTask, MedicalCase, SensitiveAccessEvent
 from apps.core.services.case_knowledge_graph import build_case_knowledge_graph
 from apps.core.services.case_visualization import _graph_records
@@ -74,7 +75,25 @@ class CaseGraphPrescriptionTests(SimpleTestCase):
         self.assertNotIn("人参", {types[e["target"]]["label"] for e in rows if e["type"] == "composition"})
 
 
+    def test_reference_case_identity_is_shared_but_visit_origins_are_distinct(self):
+        group = "PF-0123456789abcdef"
+        data = {"诊次": "一诊", "病例组（去标识）": group}
+        input_rows = [
+            ("ref:0002", "实体模板", data, 101, "样例.xlsx"),
+            ("ref:0008", "实体模板", {**data, "诊次": "二诊"}, 102, "样例.xlsx"),
+        ]
+        graph = build_case_knowledge_graph(_graph_records(input_rows, source="reference"), "实体模板")
+        case, = [node for node in graph["nodes"] if node["type"] == "case"]
+        self.assertEqual(case["label"], group)
+        props = [node["properties"] for node in graph["nodes"] if node["type"] == "visit"]
+        self.assertEqual([(r["病例主标识"], r["诊次序号"], r["来源文件"], r["来源表"], r["来源行"], r["参考医案ID"])
+                          for r in props],
+                         [(group, 1, "样例.xlsx", "实体模板", 2, 101), (group, 2, "样例.xlsx", "实体模板", 8, 102)])
+
+
 class CaseGraphPagingTests(APITestCase):
+    databases = {"default", "case_rag"}
+
     def setUp(self):
         cache.clear()
         self.addCleanup(cache.clear)
@@ -151,6 +170,34 @@ class CaseGraphPagingTests(APITestCase):
 
         visits = self.page(collection="nodes", entity_type="visit")
         self.assertEqual(visits.data["results"][0]["properties"]["病例"], "病例 0001")
+
+    def test_saved_graph_recovers_the_exact_reference_row(self):
+        group = "PF-0123456789abcdef"
+        release = RagCorpusRelease.objects.using("case_rag").create(
+            name="测试医案库", version="saved-case-test", workbook_name="复核样例.xlsx",
+            checksum_sha256="a" * 64, record_count=1,
+        )
+        doc = CaseCorpusDocument.objects.using("case_rag").create(
+            release=release, source_record_id="test:0008", source_sheet="医案",
+            category="fibrosis_test", title="测试医案", content_sha256="b" * 64,
+            structured_data={"诊次": "一诊", "病例组（去标识）": group},
+        )
+        self.graph["source"] = {"key": "reference", "version": release.version,
+                                "checksumSha256": release.checksum_sha256, "category": "fibrosis_test"}
+        visit = self.graph["nodes"][1]
+        visit["properties"]["来源行"] = 8
+        visit["evidence"] = [{"sheet": "医案", "row": 8, "field": "诊次"}]
+        self.task.result = self.graph
+        self.task.save(update_fields=["result"])
+        page = self.page(collection="nodes", entity_type="visit")
+        props = page.data["results"][0]["properties"]
+        self.assertEqual((props["病例主标识"], props["来源文件"], props["来源行"], props["参考医案ID"]),
+                         (group, "复核样例.xlsx", 8, doc.pk))
+
+        visit["evidence"][0]["row"] = 9
+        self.task.save(update_fields=["result"])
+        page = self.page(collection="nodes", entity_type="visit")
+        self.assertNotIn("来源记录编号", page.data["results"][0]["properties"])
 
     def test_all_graph_page_branches_and_the_export_are_audited(self):
         responses = [

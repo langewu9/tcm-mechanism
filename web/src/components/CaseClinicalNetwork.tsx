@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import type { CaseKnowledgeGraph, ClinicalGraphEdge } from "../api/case-visualization";
 import { getAllCaseGraphPages, getCaseGraphPage, type CaseGraphNode } from "../api/case-visualization";
 import {
@@ -135,7 +136,7 @@ export function CaseClinicalNetwork({
   }, [mode, query, taskId]);
 
   const { nodes, visitRows, caseByVisit, visitByPrescription } = useMemo(() => {
-    const nodes = new Map([...visitIndex, ...entitySearchResults, ...graph.nodes].map(node => [node.id, node]));
+    const nodes = new Map([...entitySearchResults, ...graph.nodes, ...visitIndex].map(node => [node.id, node]));
     const caseByVisit = new Map<string, string>();
     const visitByPrescription = new Map<string, string>();
     for (const edge of graph.edges) {
@@ -151,11 +152,14 @@ export function CaseClinicalNetwork({
     return { nodes, visitRows, caseByVisit, visitByPrescription };
   }, [entitySearchResults, graph, visitIndex]);
 
-  const caseName = (visitId: string) => nodes.get(caseByVisit.get(visitId) ?? "")?.label
-    ?? (() => {
-      const value = nodes.get(visitId)?.properties["病例"];
-      return typeof value === "string" ? value : undefined;
-    })();
+  const caseName = (visitId: string) => {
+    const properties = nodes.get(visitId)?.properties;
+    const stable = properties?.["病例主标识"];
+    if (typeof stable === "string" && stable) return stable;
+    const indexed = properties?.["病例"];
+    return nodes.get(caseByVisit.get(visitId) ?? "")?.label
+      ?? (typeof indexed === "string" ? indexed : undefined);
+  };
   const visitTitle = (id: string) => {
     const node = nodes.get(id);
     const ordinal = node?.properties["诊次序号"];
@@ -163,6 +167,22 @@ export function CaseClinicalNetwork({
     const sheet = node?.properties["来源表"];
     const row = node?.properties["来源行"];
     return `${caseName(id) ?? "病例未关联"} · ${stage}${sheet !== undefined && row !== undefined ? ` · ${sheet} 第 ${row} 行` : ""}`;
+  };
+  const visitOrigin = (id: string) => {
+    const properties = nodes.get(id)?.properties;
+    if (!properties) return null;
+    const file = properties["来源文件"];
+    const sheet = properties["来源表"];
+    const row = properties["来源行"];
+    const record = properties["来源记录编号"];
+    const source = [file, sheet, sheet && row !== undefined ? `第 ${row} 行` : "",
+      record ? `来源编号 ${record}` : ""].filter(Boolean).join(" · ");
+    if (!source) return null;
+    return <span className="case-clinical-origin">
+      <span>{source}</span>
+      {typeof record === "string" && properties["参考医案ID"] &&
+        <Link to={`/cases?record=${encodeURIComponent(record)}`} target="_blank" rel="noreferrer">打开参考医案</Link>}
+    </span>;
   };
   const prescriptionVisit = (id: string) => visitByPrescription.get(id) ?? id.replace(/^prescription:/, "visit:");
   const nodeTitle = (id: string) => {
@@ -367,6 +387,10 @@ export function CaseClinicalNetwork({
       </select></label>
     </div>
 
+    {mode === "visit" && currentVisit && <div className="case-clinical-current-visit">
+      <p className="section-help"><strong>当前诊次</strong> · {visitTitle(currentVisit)}</p>
+      {visitOrigin(currentVisit)}
+    </div>}
     {filteredGroups.length > 0 ? <>
       <div className="case-clinical-bar">
         <div className="case-clinical-legend" aria-label="实体与关系类别">
@@ -381,7 +405,6 @@ export function CaseClinicalNetwork({
           <button type="button" className="case-clinical-expand" onClick={() => setExpanded(true)}>大图模式</button>
         </div>
       </div>
-      {mode === "visit" && <p className="section-help"><strong>当前诊次</strong> · {visitTitle(currentVisit)}</p>}
       <div className={`case-clinical-viewport${expanded ? " is-expanded" : ""}`} tabIndex={0} aria-label="可滚动的图谱画布">
         {expanded && <div className="case-clinical-expanded-bar">
           <strong>医案实体关系网络 · {mode === "visit" ? visitTitle(currentVisit) : nodeTitle(root)}</strong>
@@ -458,6 +481,7 @@ export function CaseClinicalNetwork({
             <p>对应处方 · {nodeTitle(activeEdge.properties.prescriptionId)}</p>}
           <details open><summary>来源病例与诊次</summary><ul>{activeSourceRows.slice(0, 30).map(([visitId, rows]) => <li key={visitId}>
             <button className="case-clinical-source-btn" type="button" onClick={() => openVisit(visitId)}>{visitTitle(visitId)}</button>
+            {visitOrigin(visitId)}
             <span> · {rows.map(row => [
               row.properties.dose ? `剂量 ${row.properties.dose}` : "",
               row.properties.preparation ? `用法 ${row.properties.preparation}` : "",

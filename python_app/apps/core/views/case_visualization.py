@@ -22,6 +22,7 @@ from apps.core.services.case_visualization import (
     FIELD_CONFIG,
     CaseVisualizationUnavailable,
     build_case_visualization,
+    legacy_reference_visit_origins,
     source_metadata,
 )
 from apps.core.throttling import CaseVisualizationSubmissionThrottle
@@ -103,8 +104,17 @@ def _with_case_labels(nodes, result):
         for edge in result.get("edges", [])
         if isinstance(edge, dict) and edge.get("type") == "has_visit" and edge.get("target") in visit_ids
     }
+    raw_visits = (
+        node for node in result.get("nodes", [])
+        if isinstance(node, dict) and node.get("id") in visit_ids
+    )
+    origins = legacy_reference_visit_origins(result.get("source"), raw_visits)
     return [
-        {**node, "properties": {**(node.get("properties") or {}), "病例": case_by_visit[node["id"]]}}
+        {**node, "properties": {
+            **(node.get("properties") or {}),
+            **origins.get(node["id"], {}),
+            "病例": case_by_visit[node["id"]],
+        }}
         if case_by_visit.get(node.get("id")) else node
         for node in nodes
     ]
@@ -141,6 +151,7 @@ def _owned_relation_graph(user, task_id, *, collections=None):
     else:
         tasks = tasks.only("id", "owner_id").annotate(
             graph_view=KeyTextTransform("view", "result"),
+            graph_source=KeyTransform("source", "result"),
             **{f"graph_{key}": KeyTransform(key, "result") for key in collections},
         )
     task = tasks.first()
@@ -149,7 +160,7 @@ def _owned_relation_graph(user, task_id, *, collections=None):
     if collections is None:
         result = task.result
     else:
-        result = {"view": task.graph_view}
+        result = {"view": task.graph_view, "source": task.graph_source}
         for key in collections:
             rows = getattr(task, f"graph_{key}")
             result[key] = rows if isinstance(rows, list) else []
