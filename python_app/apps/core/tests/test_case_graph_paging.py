@@ -87,6 +87,18 @@ class CaseGraphPrescriptionTests(SimpleTestCase):
         self.assertEqual([(names[e["source"]], names[e["target"]]) for e in basis], [("胸闷", "薤白")])
         self.assertEqual(basis[0]["evidence"][0]["value"], "胸闷，加薤白")
 
+    def test_documented_imaging_target_matches_the_same_visits_observation(self):
+        data = {
+            "诊次": "一诊", "辅助检查": "磨玻璃渗出影",
+            "方药（含剂量）": "薏苡仁15g",
+            "按语点评": "针对磨玻璃影加薏苡仁利湿化饮。",
+        }
+        graph = build_case_knowledge_graph(_graph_records([("ref:2", "医案", data)], source="reference"), "医案")
+        names = {node["id"]: node["label"] for node in graph["nodes"]}
+        basis = [e for e in graph["clinicalEdges"] if e["type"] == "addition_basis"]
+        self.assertEqual([(names[e["source"]], names[e["target"]]) for e in basis], [("磨玻璃影", "薏苡仁")])
+        self.assertEqual(basis[0]["evidence"][0]["value"], "针对磨玻璃影加薏苡仁")
+
     def test_reference_case_identity_is_shared_but_visit_origins_are_distinct(self):
         group = "PF-0123456789abcdef"
         data = {"诊次": "一诊", "病例组（去标识）": group}

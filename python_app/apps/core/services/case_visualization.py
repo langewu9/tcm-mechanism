@@ -578,7 +578,10 @@ def _recorded_finding(prefix, before, data, findings):
     # A phrase in the addition note becomes a finding only if this visit also records it.
     for field in OBSERVATION_FIELDS:
         value = data.get(field)
-        if isinstance(value, str) and finding in value:
+        if not isinstance(value, str):
+            continue
+        image_variant = finding == "磨玻璃影" and re.search(r"磨玻璃(?:样|密度|渗出)影", value)
+        if finding in value or image_variant:
             return match, finding, field
     return None, None, None
 
