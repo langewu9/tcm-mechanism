@@ -1,9 +1,12 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.db import DatabaseError
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from apps.core.models import AnalysisTask
+from apps.core.models import AnalysisTask, MedicalCase, SensitiveAccessEvent
 
 
 class CaseGraphPagingTests(APITestCase):
@@ -81,3 +84,75 @@ class CaseGraphPagingTests(APITestCase):
 
         visits = self.page(collection="nodes", entity_type="visit")
         self.assertEqual(visits.data["results"][0]["properties"]["病例"], "病例 0001")
+
+    def test_all_graph_page_branches_and_the_export_are_audited(self):
+        responses = [
+            (self.page(collection="nodes"), "case_visualization.graph_page", "view"),
+            (self.page(collection="nodes", mode="visit", key="visit:00001"),
+             "case_visualization.graph_page", "view"),
+            (self.page(collection="clinicalEdges", mode="visit", key="visit:00001", evidence=True),
+             "case_visualization.graph_page", "view"),
+            (self.client.get(reverse("case-visualization-export", args=[self.task.pk])),
+             "case_visualization.export", "download"),
+        ]
+        for response, operation, action in responses:
+            with self.subTest(operation=operation, request_id=response["X-Request-ID"]):
+                self.assertEqual(response.status_code, 200)
+                event = SensitiveAccessEvent.objects.get(request_id=response["X-Request-ID"])
+                self.assertEqual((event.actor, event.operation, event.action), (self.owner, operation, action))
+                self.assertEqual(event.resources, [
+                    {"type": "task", "id": self.task.pk, "ownerId": self.owner.pk},
+                ])
+                response.close()
+
+    def test_rejected_graph_reads_do_not_record_an_access(self):
+        export_url = reverse("case-visualization-export", args=[self.task.pk])
+        self.assertEqual(self.page(collection="unknown").status_code, 400)
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.page(collection="nodes").status_code, 404)
+        self.assertEqual(self.client.get(export_url).status_code, 404)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.page(collection="nodes").status_code, 401)
+        self.assertEqual(self.client.get(export_url).status_code, 401)
+        self.assertFalse(SensitiveAccessEvent.objects.exists())
+
+    def test_graph_creation_records_the_task_and_the_authorized_personal_source(self):
+        case = MedicalCase.objects.create(
+            owner=self.owner, title="合成医案", deidentified_text="合成病历正文",
+            structured_data={"症状标签": ["合成症状"]},
+        )
+        MedicalCase.objects.create(owner=self.other, title="另一账号的医案")
+        MedicalCase.objects.create(owner=self.owner, title="已归档医案", archived_at=timezone.now())
+        response = self.client.post(
+            reverse("case-visualizations"), {"source": "mine", "analysis": "relations"}, format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        task = AnalysisTask.objects.get(pk=response.data["id"], owner=self.owner)
+        self.assertTrue(response.data["result"]["graphDataDeferred"])
+        event = SensitiveAccessEvent.objects.get(request_id=response["X-Request-ID"])
+        self.assertEqual((event.actor, event.operation, event.action, event.method, event.status_code),
+                         (self.owner, "case_visualization.create", "analyze", "POST", 201))
+        self.assertEqual(event.resources, [
+            {"type": "task", "id": task.pk, "ownerId": self.owner.pk},
+            {"type": "case", "id": case.pk, "ownerId": self.owner.pk},
+        ])
+
+    @patch("config.access_audit.SensitiveAccessEvent.objects.create", side_effect=DatabaseError("synthetic error"))
+    def test_audit_failure_withholds_graph_data_and_rolls_back_creation(self, record_failure):
+        MedicalCase.objects.create(
+            owner=self.owner, title="合成医案", structured_data={"症状标签": ["合成症状"]},
+        )
+        responses = [
+            self.page(collection="nodes"),
+            self.client.get(reverse("case-visualization-export", args=[self.task.pk])),
+            self.client.post(
+                reverse("case-visualizations"), {"source": "mine", "analysis": "relations"}, format="json",
+            ),
+        ]
+        for response in responses:
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json()["error"]["code"], "ACCESS_AUDIT_UNAVAILABLE")
+            self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(record_failure.call_count, 3)
+        self.assertEqual(AnalysisTask.objects.count(), 1)
+        self.assertFalse(SensitiveAccessEvent.objects.exists())

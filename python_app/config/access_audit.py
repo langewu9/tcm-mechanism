@@ -21,6 +21,29 @@ def close_withheld_file(response):
         file_object.close()
 
 
+def persist_sensitive_access(request, *, status_code):
+    """Write the metadata prepared by mark_sensitive_access."""
+    request = getattr(request, "_request", request)
+    request.request_id = request_id_for(request)
+    try:
+        SensitiveAccessEvent.objects.create(
+            actor=request.user, channel="admin" if request.path.startswith("/django-admin/") else "api",
+            method=request.method, status_code=status_code, request_id=request.request_id, **request.sensitive_access,
+        )
+    except DatabaseError as exc:
+        logger.error(
+            "Sensitive access audit unavailable request_id=%s type=%s", request.request_id, type(exc).__name__,
+        )
+        raise
+
+
+def sensitive_access_unavailable_response(request):
+    message = "访问记录暂时无法保存，请稍后重试。"
+    if request.path.startswith("/api/"):
+        return api_json_error(request, code="ACCESS_AUDIT_UNAVAILABLE", message=message, status_code=503)
+    return HttpResponse(message, status=503, content_type="text/plain; charset=utf-8")
+
+
 class SensitiveAccessAuditMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -33,20 +56,12 @@ class SensitiveAccessAuditMiddleware:
         if not request.user.is_authenticated:
             close_withheld_file(response)
             return api_json_error(request, code="AUTHENTICATION_REQUIRED", message="请先登录后再操作。", status_code=401)
-        request_id = request_id_for(request)
         try:
-            SensitiveAccessEvent.objects.create(
-                actor=request.user, channel="admin" if request.path.startswith("/django-admin/") else "api",
-                method=request.method, status_code=response.status_code, request_id=request_id, **evidence,
-            )
-        except DatabaseError as exc:
-            logger.error("Sensitive access audit unavailable request_id=%s type=%s", request_id, type(exc).__name__)
+            persist_sensitive_access(request, status_code=response.status_code)
+        except DatabaseError:
             close_withheld_file(response)
-            if request.path.startswith("/api/"):
-                response = api_json_error(request, code="ACCESS_AUDIT_UNAVAILABLE", message="访问记录暂时无法保存，请稍后重试。", status_code=503)
-            else:
-                response = HttpResponse("访问记录暂时无法保存，请稍后重试。", status=503, content_type="text/plain; charset=utf-8")
+            response = sensitive_access_unavailable_response(request)
         patch_cache_control(response, private=True, no_store=True)
         patch_vary_headers(response, ["Cookie"])
-        response["X-Request-ID"] = request_id
+        response["X-Request-ID"] = request.request_id
         return response

@@ -10,6 +10,7 @@ class SensitiveAccessEvent(models.Model):
         VIEW = "view", "查看"
         DOWNLOAD = "download", "发放文件响应"
         EXPORT = "export", "导出"
+        ANALYZE = "analyze", "生成分析"
         QUOTA_CHANGE = "quota_change", "调整上传配额"
 
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="sensitive_access_events")

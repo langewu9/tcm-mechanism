@@ -1,24 +1,26 @@
 from itertools import chain
 
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.case_rag.models import CaseCorpusDocument
-from apps.core.models import AnalysisTask, MedicalCase
+from apps.core.models import AnalysisTask, MedicalCase, SensitiveAccessEvent
 from apps.core.serializers import AnalysisTaskSerializer
-from apps.core.services.access_audit import mark_sensitive_access
+from apps.core.services.access_audit import MAX_ACCESS_REFERENCES, mark_sensitive_access
 from apps.core.services.case_visualization import (
     FIELD_CONFIG,
     CaseVisualizationUnavailable,
     build_case_visualization,
     source_metadata,
 )
+from config.access_audit import persist_sensitive_access, sensitive_access_unavailable_response
 
 
 class CaseVisualizationRequestSerializer(serializers.Serializer):
@@ -98,6 +100,23 @@ def _with_case_labels(nodes, result):
     ]
 
 
+def _owned_relation_graph(user, task_id):
+    tasks = AnalysisTask.objects.filter(
+        pk=task_id,
+        task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
+        status=AnalysisTask.Status.SUCCEEDED,
+    )
+    if not user.is_superuser:
+        tasks = tasks.filter(owner=user)
+    task = tasks.first()
+    if task is None:
+        raise NotFound("该医案图谱不存在或无权访问。")
+    result = task.result if isinstance(task.result, dict) else {}
+    if result.get("view") != "relations":
+        raise NotFound("该分析任务不包含实体关系图谱。")
+    return task, result
+
+
 class CaseVisualizationUnavailableAPI(APIException):
     status_code = 503
     default_code = "CASE_VISUALIZATION_UNAVAILABLE"
@@ -139,38 +158,50 @@ class CaseVisualizationView(APIView):
         except CaseVisualizationUnavailable as exc:
             raise serializers.ValidationError({"detail": str(exc)}) from exc
         now = timezone.now()
-        saved = AnalysisTask.objects.create(
-            owner=request.user,
-            created_by=request.user,
-            task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
-            status=AnalysisTask.Status.SUCCEEDED,
-            input_parameters={
-                "analysisKind": "case_visualization",
-                "name": f"医案{ {'frequency': '频数统计', 'medication': '用药特征', 'association': '药物关联分析', 'clustering': '药物聚类', 'patterns': '证治关联', 'relations': '知识图谱'}[values['analysis']] }",
-                "analysis": values["analysis"],
-                "source": values["source"],
-                "category": values.get("category", ""),
-                "visitScope": values.get("visit_scope", "all"),
-                "field": values.get("field"),
-                "topN": values.get("top_n"),
-                "minSupportPercent": values.get("min_support_percent"),
-                "minConfidencePercent": values.get("min_confidence_percent"),
-                "minLift": values.get("min_lift"),
-                "clusterCount": values.get("cluster_count"),
-            },
-            progress=100,
-            result=result,
-            started_at=now,
-            finished_at=now,
-        )
-        resources = [saved]
-        if values["source"] == "mine":
-            resources = chain(resources, MedicalCase.objects.filter(
-                owner=request.user, archived_at__isnull=True,
-            ).only("id", "owner_id")[:250])
-        mark_sensitive_access(request, operation="case_visualization.create", action="analyze", resources=resources)
-        response_task = AnalysisTask.objects.defer("result").get(pk=saved.pk)
-        return Response(AnalysisTaskSerializer(response_task).data, status=status.HTTP_201_CREATED)
+        with transaction.atomic():
+            saved = AnalysisTask.objects.create(
+                owner=request.user,
+                created_by=request.user,
+                task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
+                status=AnalysisTask.Status.SUCCEEDED,
+                input_parameters={
+                    "analysisKind": "case_visualization",
+                    "name": f"医案{ {'frequency': '频数统计', 'medication': '用药特征', 'association': '药物关联分析', 'clustering': '药物聚类', 'patterns': '证治关联', 'relations': '知识图谱'}[values['analysis']] }",
+                    "analysis": values["analysis"],
+                    "source": values["source"],
+                    "category": values.get("category", ""),
+                    "visitScope": values.get("visit_scope", "all"),
+                    "field": values.get("field"),
+                    "topN": values.get("top_n"),
+                    "minSupportPercent": values.get("min_support_percent"),
+                    "minConfidencePercent": values.get("min_confidence_percent"),
+                    "minLift": values.get("min_lift"),
+                    "clusterCount": values.get("cluster_count"),
+                },
+                progress=100,
+                result=result,
+                started_at=now,
+                finished_at=now,
+            )
+            resources = [saved]
+            if values["source"] == "mine":
+                cases = MedicalCase.objects.filter(
+                    owner=request.user, archived_at__isnull=True,
+                ).only("id", "owner_id").order_by("id")[:MAX_ACCESS_REFERENCES]
+                resources = chain(resources, cases)
+            mark_sensitive_access(
+                request,
+                operation="case_visualization.create",
+                action=SensitiveAccessEvent.Action.ANALYZE,
+                resources=resources,
+            )
+            try:
+                persist_sensitive_access(request, status_code=status.HTTP_201_CREATED)
+            except DatabaseError:
+                transaction.set_rollback(True)
+                return sensitive_access_unavailable_response(request)
+            data = AnalysisTaskSerializer(saved).data
+        return Response(data, status=status.HTTP_201_CREATED)
 
 
 class CaseVisualizationGraphPageView(APIView):
@@ -184,21 +215,13 @@ class CaseVisualizationGraphPageView(APIView):
         responses=OpenApiTypes.OBJECT,
     )
     def get(self, request, task_id):
-        task = AnalysisTask.objects.filter(
-            pk=task_id,
-            task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
-            status=AnalysisTask.Status.SUCCEEDED,
+        task, result = _owned_relation_graph(request.user, task_id)
+        mark_sensitive_access(
+            request,
+            operation="case_visualization.graph_page",
+            action=SensitiveAccessEvent.Action.VIEW,
+            resources=[task],
         )
-        if not request.user.is_superuser:
-            task = task.filter(owner=request.user)
-        task = task.first()
-        if task is None:
-            from rest_framework.exceptions import NotFound
-            raise NotFound("该医案图谱不存在或无权访问。")
-        result = task.result if isinstance(task.result, dict) else {}
-        if result.get("view") != "relations":
-            from rest_framework.exceptions import NotFound
-            raise NotFound("该分析任务不包含实体关系图谱。")
 
         params = CaseGraphPageQuerySerializer(data=request.query_params)
         params.is_valid(raise_exception=True)
@@ -330,21 +353,7 @@ class CaseVisualizationExportView(APIView):
     def get(self, request, task_id):
         import json
         from django.http import StreamingHttpResponse
-        task = AnalysisTask.objects.filter(
-            pk=task_id,
-            task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
-            status=AnalysisTask.Status.SUCCEEDED,
-        )
-        if not request.user.is_superuser:
-            task = task.filter(owner=request.user)
-        task = task.first()
-        if task is None:
-            from rest_framework.exceptions import NotFound
-            raise NotFound("该医案图谱不存在或无权访问。")
-        result = task.result if isinstance(task.result, dict) else {}
-        if result.get("view") != "relations":
-            from rest_framework.exceptions import NotFound
-            raise NotFound("该分析任务不包含实体关系图谱。")
+        task, result = _owned_relation_graph(request.user, task_id)
         mark_sensitive_access(
             request,
             operation="case_visualization.export",
