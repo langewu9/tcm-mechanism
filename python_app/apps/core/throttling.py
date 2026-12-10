@@ -39,6 +39,7 @@ class ResearchSubmissionThrottle(PlatformUserThrottle):
     scope = "research_submission"
     paths = {
         "/api/v1/research/assistant/", "/api/v1/research/text-analysis/",
+        "/api/v1/research/case-visualizations/",
         "/api/v1/analysis/network-pharmacology/", "/api/v1/analysis/pathway-enrichment/",
         "/api/v1/analysis/string-network/",
         "/api/v1/catalog/herb-evidence/batch/", "/api/v1/catalog/herb-evidence/analyses/",
@@ -49,5 +50,14 @@ class ResearchSubmissionThrottle(PlatformUserThrottle):
             ("/analyze/", "/analysis/", "/visualizations/")
         )
         if request.method != "POST" or not (research_action or request.path in self.paths):
+            return None
+        return super().get_cache_key(request, view)
+
+
+class CaseVisualizationSubmissionThrottle(PlatformUserThrottle):
+    scope = "case_visualization_submission"
+
+    def get_cache_key(self, request, view):
+        if request.method != "POST":
             return None
         return super().get_cache_key(request, view)

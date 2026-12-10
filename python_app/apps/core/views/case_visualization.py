@@ -1,6 +1,9 @@
 from itertools import chain
+from json import JSONEncoder
 
 from django.db import DatabaseError, transaction
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.http import StreamingHttpResponse
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -8,6 +11,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import APIException, NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.case_rag.models import CaseCorpusDocument
@@ -20,6 +24,7 @@ from apps.core.services.case_visualization import (
     build_case_visualization,
     source_metadata,
 )
+from apps.core.throttling import CaseVisualizationSubmissionThrottle
 from config.access_audit import persist_sensitive_access, sensitive_access_unavailable_response
 
 
@@ -51,6 +56,11 @@ class CaseGraphPageQuerySerializer(serializers.Serializer):
     entity_type = serializers.CharField(required=False, allow_blank=True, max_length=64)
     evidence = serializers.BooleanField(default=False)
     entities_only = serializers.BooleanField(default=False)
+
+    def validate(self, attrs):
+        if attrs["mode"] != "index" and not attrs.get("key"):
+            raise serializers.ValidationError({"key": "按实体或诊次加载时必须提供 key。"})
+        return attrs
 
 
 ENTITY_TYPE_ORDER = {kind: rank for rank, kind in enumerate((
@@ -100,7 +110,25 @@ def _with_case_labels(nodes, result):
     ]
 
 
-def _owned_relation_graph(user, task_id):
+def _page_collections(params):
+    collection = params["collection"]
+    mode = params["mode"]
+    if mode == "index":
+        if collection != "nodes":
+            return ()
+        if params["entities_only"]:
+            return ("nodes", "clinicalEdges")
+        if params.get("entity_type", "") in {"", "visit"}:
+            return ("nodes", "edges")
+        return ("nodes",)
+    if collection == "nodes":
+        return ("nodes",)
+    if collection == "edges":
+        return ("nodes", "edges")
+    return ("nodes", "edges", "clinicalEdges")
+
+
+def _owned_relation_graph(user, task_id, *, collections=None):
     tasks = AnalysisTask.objects.filter(
         pk=task_id,
         task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
@@ -108,11 +136,24 @@ def _owned_relation_graph(user, task_id):
     )
     if not user.is_superuser:
         tasks = tasks.filter(owner=user)
+    if collections is None:
+        tasks = tasks.only("id", "owner_id", "result")
+    else:
+        tasks = tasks.only("id", "owner_id").annotate(
+            graph_view=KeyTextTransform("view", "result"),
+            **{f"graph_{key}": KeyTransform(key, "result") for key in collections},
+        )
     task = tasks.first()
     if task is None:
         raise NotFound("该医案图谱不存在或无权访问。")
-    result = task.result if isinstance(task.result, dict) else {}
-    if result.get("view") != "relations":
+    if collections is None:
+        result = task.result
+    else:
+        result = {"view": task.graph_view}
+        for key in collections:
+            rows = getattr(task, f"graph_{key}")
+            result[key] = rows if isinstance(rows, list) else []
+    if not isinstance(result, dict) or result.get("view") != "relations":
         raise NotFound("该分析任务不包含实体关系图谱。")
     return task, result
 
@@ -127,6 +168,7 @@ class CaseVisualizationView(APIView):
     """Private, owner-scoped aggregates. R receives chart-ready aggregates only."""
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [*APIView.throttle_classes, CaseVisualizationSubmissionThrottle]
 
     @extend_schema(
         operation_id="case_visualization_metadata",
@@ -208,6 +250,8 @@ class CaseVisualizationGraphPageView(APIView):
     """Read a page of the graph belonging to an authorized task."""
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [*APIView.throttle_classes, ScopedRateThrottle]
+    throttle_scope = "case_graph_page"
 
     @extend_schema(
         operation_id="case_visualization_graph_page",
@@ -215,7 +259,12 @@ class CaseVisualizationGraphPageView(APIView):
         responses=OpenApiTypes.OBJECT,
     )
     def get(self, request, task_id):
-        task, result = _owned_relation_graph(request.user, task_id)
+        params = CaseGraphPageQuerySerializer(data=request.query_params)
+        is_valid = params.is_valid()
+        collections = _page_collections(params.validated_data) if is_valid else ()
+        task, result = _owned_relation_graph(request.user, task_id, collections=collections)
+        if not is_valid:
+            raise serializers.ValidationError(params.errors)
         mark_sensitive_access(
             request,
             operation="case_visualization.graph_page",
@@ -223,8 +272,6 @@ class CaseVisualizationGraphPageView(APIView):
             resources=[task],
         )
 
-        params = CaseGraphPageQuerySerializer(data=request.query_params)
-        params.is_valid(raise_exception=True)
         collection = params.validated_data["collection"]
         offset = params.validated_data["offset"]
         limit = params.validated_data["limit"]
@@ -255,8 +302,6 @@ class CaseVisualizationGraphPageView(APIView):
             count = len(filtered_rows)
             has_more = offset + len(page) < count
         else:
-            if not key:
-                raise serializers.ValidationError({"key": "按实体或诊次加载时必须提供 key。"})
             node_rows = result.get("nodes", [])
             node_map = {
                 node.get("id"): node for node in node_rows
@@ -324,9 +369,9 @@ class CaseVisualizationGraphPageView(APIView):
                 ]
             count = len(scoped_rows)
             has_more = offset + len(page) < count
-        if collection == "nodes":
-            page = _with_case_labels(page, result)
         node_page = _with_case_labels(node_page, result)
+        if collection == "nodes":
+            page = node_page
         return Response({
             "taskId": task.pk,
             "collection": collection,
@@ -341,18 +386,32 @@ class CaseVisualizationGraphPageView(APIView):
         })
 
 
+def _stream_graph_json(result):
+    chunks = []
+    size = 0
+    for fragment in JSONEncoder(ensure_ascii=False, default=str).iterencode(result):
+        chunks.append(fragment)
+        size += len(fragment)
+        if size >= 32 * 1024:
+            yield "".join(chunks)
+            chunks.clear()
+            size = 0
+    if chunks:
+        yield "".join(chunks)
+
+
 class CaseVisualizationExportView(APIView):
     """Stream full graph JSON for download; only called on explicit user request."""
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [*APIView.throttle_classes, ScopedRateThrottle]
+    throttle_scope = "case_graph_export"
 
     @extend_schema(
         operation_id="case_visualization_graph_export",
         responses={(200, "application/json"): OpenApiTypes.OBJECT},
     )
     def get(self, request, task_id):
-        import json
-        from django.http import StreamingHttpResponse
         task, result = _owned_relation_graph(request.user, task_id)
         mark_sensitive_access(
             request,
@@ -360,12 +419,10 @@ class CaseVisualizationExportView(APIView):
             action="download",
             resources=[task],
         )
-        payload = json.dumps(result, ensure_ascii=False, default=str)
         filename = f"case-graph-{task.pk}.json"
         response = StreamingHttpResponse(
-            (payload,),
+            _stream_graph_json(result),
             content_type="application/json; charset=utf-8",
         )
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
-        response["Content-Length"] = str(len(payload.encode("utf-8")))
         return response

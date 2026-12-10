@@ -251,6 +251,9 @@ REST_FRAMEWORK = {
         "login_account": env("DJANGO_LOGIN_ACCOUNT_RATE", default="10/min"),
         "platform_user": env("DJANGO_USER_RATE", default="600/min"),
         "research_submission": env("DJANGO_RESEARCH_SUBMISSION_RATE", default="120/hour"),
+        "case_visualization_submission": env("DJANGO_CASE_VISUALIZATION_SUBMISSION_RATE", default="10/min"),
+        "case_graph_page": env("DJANGO_CASE_GRAPH_PAGE_RATE", default="120/min"),
+        "case_graph_export": env("DJANGO_CASE_GRAPH_EXPORT_RATE", default="6/min"),
     },
 }
 

@@ -1,16 +1,22 @@
+import json
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import DatabaseError
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APITestCase
+from rest_framework.throttling import ScopedRateThrottle
 
 from apps.core.models import AnalysisTask, MedicalCase, SensitiveAccessEvent
+from apps.core.throttling import CaseVisualizationSubmissionThrottle, ResearchSubmissionThrottle
 
 
 class CaseGraphPagingTests(APITestCase):
     def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
         self.owner = get_user_model().objects.create_user(username="case-graph-page-owner")
         self.other = get_user_model().objects.create_user(username="case-graph-page-other")
         self.graph = {
@@ -156,3 +162,56 @@ class CaseGraphPagingTests(APITestCase):
         self.assertEqual(record_failure.call_count, 3)
         self.assertEqual(AnalysisTask.objects.count(), 1)
         self.assertFalse(SensitiveAccessEvent.objects.exists())
+
+    def test_graph_page_and_export_have_separate_per_account_limits(self):
+        export_url = reverse("case-visualization-export", args=[self.task.pk])
+        with patch.dict(ScopedRateThrottle.THROTTLE_RATES, {"case_graph_page": "1/min", "case_graph_export": "1/min"}):
+            self.assertEqual(self.page(collection="nodes").status_code, 200)
+            rejected_page = self.page(collection="nodes")
+            self.assertEqual(rejected_page.status_code, 429)
+            self.assertEqual(rejected_page.json()["error"]["code"], "RATE_LIMITED")
+            self.assertIn("Retry-After", rejected_page)
+            export = self.client.get(export_url)
+            self.assertEqual(export.status_code, 200)
+            export.close()
+            rejected_export = self.client.get(export_url)
+            self.assertEqual(rejected_export.status_code, 429)
+            self.assertIn("Retry-After", rejected_export)
+            other_task = AnalysisTask.objects.create(
+                owner=self.other, task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
+                status=AnalysisTask.Status.SUCCEEDED, result=self.graph,
+            )
+            self.client.force_authenticate(self.other)
+            other_page = self.client.get(reverse("case-visualization-graph", args=[other_task.pk]), {"collection": "nodes"})
+            self.assertEqual(other_page.status_code, 200)
+        self.assertEqual(SensitiveAccessEvent.objects.count(), 3)
+
+    def test_graph_creation_uses_both_research_submission_budgets(self):
+        MedicalCase.objects.create(
+            owner=self.owner, title="合成医案", structured_data={"症状标签": ["合成症状"]},
+        )
+        url = reverse("case-visualizations")
+        params = {"source": "mine", "analysis": "relations"}
+        for throttle in (ResearchSubmissionThrottle, CaseVisualizationSubmissionThrottle):
+            with self.subTest(throttle=throttle.scope), patch.object(throttle, "get_rate", return_value="1/min"):
+                cache.clear()
+                self.assertEqual(self.client.post(url, params, format="json").status_code, 201)
+                rejected = self.client.post(url, params, format="json")
+                self.assertEqual(rejected.status_code, 429)
+                self.assertIn("Retry-After", rejected)
+                self.assertEqual(self.client.get(url, {"source": "mine"}).status_code, 200)
+        self.assertEqual(AnalysisTask.objects.count(), 3)
+
+    def test_graph_export_streams_the_complete_unicode_json_in_chunks(self):
+        evidence = [{"value": "合成病例证据" * 50, "row": index} for index in range(500)]
+        self.graph["nodes"][0]["evidence"] = evidence
+        self.task.result = self.graph
+        self.task.save(update_fields=["result"])
+        response = self.client.get(reverse("case-visualization-export", args=[self.task.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.streaming)
+        self.assertNotIn("Content-Length", response)
+        self.assertIn("attachment", response["Content-Disposition"])
+        chunks = list(response.streaming_content)
+        self.assertGreater(len(chunks), 1)
+        self.assertEqual(json.loads(b"".join(chunks)), self.graph)
