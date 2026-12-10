@@ -51,7 +51,7 @@ def formula_names(value):
     for term in terms:
         term = term.rsplit(":", 1)[-1]
         term = re.sub(r"^(?:处方|方用|方选|方拟|方以|方取|选用|给予|予)+", "", term)
-        match = re.match(r"^([\u4e00-\u9fff]{2,12}[汤丸散饮方])(?=加减|加味|化裁|$)", term)
+        match = re.match(r"^([\u4e00-\u9fff]{2,12}[汤丸散饮方])(?=\(?(?:加(?!重|剧|强|量|大|倍)|化裁)|$)", term)
         if match and match.group(1) not in {"临证处方", "经验方", "中药方", "自拟方"}:
             names.add(match.group(1))
     return sorted(names)

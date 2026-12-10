@@ -12,6 +12,7 @@ from rest_framework.throttling import ScopedRateThrottle
 
 from apps.core.models import AnalysisTask, MedicalCase, SensitiveAccessEvent
 from apps.core.services.case_knowledge_graph import build_case_knowledge_graph
+from apps.core.services.case_visualization import _graph_records
 from apps.core.throttling import CaseVisualizationSubmissionThrottle, ResearchSubmissionThrottle
 
 
@@ -38,6 +39,39 @@ class CaseGraphPrescriptionTests(SimpleTestCase):
         actual = {names[edge["target"]]: edge["properties"]["dose"]
                   for edge in graph["clinicalEdges"] if edge["type"] == "composition"}
         self.assertEqual(actual, {"茯苓": "10g", "泽泻": "10g", "黄芪": "30g / 45g"})
+
+
+    def test_addition_basis_is_linked_to_its_prescription(self):
+        med = {
+            "诊次": "一诊",
+            "病例组（去标识）": "local-test",
+            "处方": "补肺汤加紫菀",
+            "方药（含剂量）": "紫菀10g，黄芪30g",
+            "症状标签": "咳嗽、气短",
+            "按语点评": "因咳嗽，加用紫菀。若气短可加黄芪。",
+        }
+        repeat = {**med, "诊次": "二诊", "按语点评": "因气短，加用紫菀。"}
+        records = _graph_records([("ref:2", "医案", med), ("ref:3", "医案", repeat)], source="reference")
+        graph = build_case_knowledge_graph(records, "医案", formula_members={
+            "补肺汤": {"人参": [{"field": "方剂目录", "sourceRecordId": "formula-entry-1"}]}
+        })
+        types = {node["id"]: node for node in graph["nodes"]}
+        rows = graph["clinicalEdges"]
+        basis = [edge for edge in rows if edge["type"] == "addition_basis"]
+        self.assertEqual([(types[e["source"]]["label"], types[e["target"]]["label"]) for e in basis],
+                         [("咳嗽", "紫菀"), ("气短", "紫菀")])
+        for row in basis:
+            addition = next(edge for edge in rows if edge["id"] == row["properties"]["additionEdgeId"])
+            self.assertEqual(addition["source"], row["properties"]["prescriptionId"])
+            self.assertEqual(addition["visitId"], row["visitId"])
+            self.assertEqual(addition["target"], row["target"])
+            self.assertNotIn("dose", addition["properties"])
+            self.assertIn("加用紫菀", row["evidence"][0]["value"])
+        for relation, expected_target in (("base", "补肺汤"), ("formula_composition", "人参")):
+            self.assertEqual({types[e["target"]]["label"] for e in rows if e["type"] == relation}, {expected_target})
+        actual = [e for e in rows if e["type"] == "composition" and types[e["target"]]["label"] == "紫菀"]
+        self.assertEqual([e["properties"]["dose"] for e in actual], ["10g", "10g"])
+        self.assertNotIn("人参", {types[e["target"]]["label"] for e in rows if e["type"] == "composition"})
 
 
 class CaseGraphPagingTests(APITestCase):

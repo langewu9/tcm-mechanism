@@ -118,7 +118,11 @@ export function CaseKnowledgeGraphView({ graph, taskId }: { graph: CaseKnowledge
   const selectedEdges = edgeKind ? related.filter(edge => edge.type === edgeKind) : related;
   const label = (id: string) => nodes.get(id)?.label ?? id;
   const attributes = (edge: CaseGraphEdge) => Object.entries(edge.properties).map(([key, value]) => `${key}：${value}`).join("；");
-  const sources = (edge: CaseGraphEdge) => edge.evidence.map(item => `${item.sheet} 第 ${item.row} 行 · ${item.field}${item.value ? `：${item.value}` : ""}`).join("；");
+  const sources = (edge: CaseGraphEdge) => edge.evidence.map(item => [
+    item.sheet && item.row !== undefined ? `${item.sheet} 第 ${item.row} 行` : "",
+    `${item.field}${item.value ? ` · ${item.value}` : ""}`,
+    item.sourceRecordId ? `目录记录 ${item.sourceRecordId}` : "",
+  ].filter(Boolean).join(" · ")).join("；");
 
   function selectNode(id: string) {
     if (nodes.get(id)?.type === "case") { setMode("case"); setCaseId(id); }

@@ -41,6 +41,7 @@ RELATION_LABELS = {
     "has_prescription": "记录方药",
     "mentions_formula": "明确提及方剂",
     "contains_herb": "明确列出药物",
+    "formula_composition": "方药组成",
 }
 
 CLINICAL_RELATIONS = {
@@ -50,10 +51,12 @@ CLINICAL_RELATIONS = {
     "syndrome_manifestation": "临床表虚",
     "treatment": "对应治法",
     "choice": "选用方剂",
-    "base": "基础方",
+    "base": "基于方剂",
     "formula_mention": "处方提及方剂",
-    "composition": "方药组成",
-    "addition": "加用药物",
+    "formula_composition": "方药组成",
+    "composition": "实际用药",
+    "addition": "加用",
+    "addition_basis": "加药依据",
 }
 
 
@@ -118,7 +121,7 @@ def _herb_dose_details(text: str | None, recognized: list[str]) -> dict[str, dic
     }
 
 
-def build_case_knowledge_graph(records: list[dict], sheet_name: str) -> dict:
+def build_case_knowledge_graph(records: list[dict], sheet_name: str, *, formula_members=None) -> dict:
     """Return only structured entities, relationships and row-level provenance.
 
     Original workbook identifiers, names, addresses, occupations and narrative
@@ -132,6 +135,8 @@ def build_case_knowledge_graph(records: list[dict], sheet_name: str) -> dict:
     included_case_ids: set[str] = set()
     case_ids: dict[str, str] = {}
     visit_number = 0
+    formula_members = formula_members or {}
+    known_components = set()
 
     def ensure_term(kind: str, label: str, properties=None, evidence=None, stable_id=None):
         node_id = stable_id or _term_id(kind, label)
@@ -153,7 +158,7 @@ def build_case_knowledge_graph(records: list[dict], sheet_name: str) -> dict:
         edge_counter += 1
         edges.append({"id": f"relation:{edge_counter:05d}", "source": source, "target": target,
                       "type": relation, "label": RELATION_LABELS[relation],
-                      "properties": properties or {}, "evidence": [evidence] if evidence else []})
+                      "properties": properties or {}, "evidence": evidence if isinstance(evidence, list) else [evidence] if evidence else []})
 
     for record in records:
         if visit_number >= MAX_GRAPH_VISITS:
@@ -178,16 +183,20 @@ def build_case_knowledge_graph(records: list[dict], sheet_name: str) -> dict:
         formulas = record.get("formulas", [])
         herbs = record.get("herbs", [])
         has_prescription = bool(formulas or herbs)
+        base_formula = record.get("base_formula")
+        standard_members = formula_members.get(base_formula, {}) if base_formula in formulas else {}
+        new_components = [(base_formula, herb) for herb in standard_members if (base_formula, herb) not in known_components]
 
         # Do not leave a partially represented visit if a configured bound is met.
         candidate_labels = {(kind, label) for kind, label, _, _ in concepts}
         candidate_labels.update(("formula", label) for label in formulas)
         candidate_labels.update(("herb", label) for label in herbs)
+        candidate_labels.update(("herb", label) for label in standard_members)
         new_nodes = sum(1 for kind, label in candidate_labels if _term_id(kind, label) not in nodes)
         group_key = record["case_group"]
         is_new_case = group_key not in case_ids
         needed_nodes = new_nodes + 1 + int(is_new_case) + int(has_prescription)
-        needed_edges = 1 + len(concepts) + int(has_prescription) + len(formulas) + len(herbs)
+        needed_edges = 1 + len(concepts) + int(has_prescription) + len(formulas) + len(herbs) + len(new_components)
         if len(nodes) + needed_nodes > MAX_GRAPH_NODES or len(edges) + needed_edges > MAX_GRAPH_EDGES:
             break
 
@@ -218,7 +227,8 @@ def build_case_knowledge_graph(records: list[dict], sheet_name: str) -> dict:
         doses = {}
         if has_prescription:
             prescription_id = f"prescription:{visit_number:05d}"
-            prescription_node = ensure_term("prescription", "本诊方药记录",
+            prescription_label = "实际加减方" if record.get("added_herbs") else "实际处方"
+            prescription_node = ensure_term("prescription", prescription_label,
                                             evidence=_evidence(record_sheet, row_number, "方药（含剂量）"),
                                             stable_id=prescription_id)
             add_edge(visit_node, prescription_node, "has_prescription",
@@ -239,10 +249,16 @@ def build_case_knowledge_graph(records: list[dict], sheet_name: str) -> dict:
                 add_edge(prescription_node, herb_id, "contains_herb", properties,
                          _evidence(record_sheet, row_number, "方药（含剂量）", evidence_value))
 
+        for formula, herb in new_components:
+            sources = standard_members[herb]
+            herb_id = ensure_term("herb", herb, evidence=sources[0])
+            add_edge(_term_id("formula", formula), herb_id, "formula_composition", evidence=sources)
+            known_components.add((formula, herb))
+
         remaining = MAX_GRAPH_EDGES - len(clinical_edges)
         if remaining:
-            clinical_edges.extend(_clinical_relations(record, visit_id, concepts, doses, record_sheet,
-                                                       row_number, remaining))
+            clinical_edges.extend(_clinical_relations(record, visit_id, concepts, doses, standard_members,
+                                                       record_sheet, row_number, remaining))
 
         included.append(record)
         included_case_ids.add(group_key)
@@ -266,7 +282,7 @@ def build_case_knowledge_graph(records: list[dict], sheet_name: str) -> dict:
     }
 
 
-def _clinical_relations(record, visit_id, concepts, doses, sheet, row, limit):
+def _clinical_relations(record, visit_id, concepts, doses, standard_members, sheet, row, limit):
     terms = defaultdict(list)
     for kind, label, _, field in concepts:
         terms[kind].append((_term_id(kind, label), _evidence(sheet, row, field, label)))
@@ -279,13 +295,15 @@ def _clinical_relations(record, visit_id, concepts, doses, sheet, row, limit):
     relations = []
 
     def add(source, target, relation, evidence, *, explicit=False, properties=None):
-        if len(relations) < limit:
-            relations.append({
-                "id": f"clinical:{visit_id}:{len(relations) + 1}",
-                "source": source, "target": target, "type": relation,
-                "label": CLINICAL_RELATIONS[relation], "properties": properties or {},
-                "evidence": evidence, "visitId": visit_id, "explicit": explicit,
-            })
+        if len(relations) >= limit:
+            return None
+        edge_id = f"clinical:{visit_id}:{len(relations) + 1}"
+        relations.append({
+            "id": edge_id, "source": source, "target": target, "type": relation,
+            "label": CLINICAL_RELATIONS[relation], "properties": properties or {},
+            "evidence": evidence, "visitId": visit_id, "explicit": explicit,
+        })
+        return edge_id
 
     for left, right, relation in (
         ("disease", "syndrome", "differentiation"),
@@ -303,18 +321,30 @@ def _clinical_relations(record, visit_id, concepts, doses, sheet, row, limit):
             if value["field"] in {"中医诊断依据", "辨证依据"}:
                 add(finding, syndrome, "basis", [value, syndrome_value], explicit=True)
 
-    if herbs:
+    if herbs or terms["formula"]:
         for formula, value in terms["formula"]:
-            relation = "base" if value["value"] == record.get("base_formula") else "formula_mention"
-            add(prescription_id, formula, relation, [value], explicit=True)
+            is_base = value["value"] == record.get("base_formula")
+            add(prescription_id, formula, "base" if is_base else "formula_mention", [value], explicit=True)
+            if is_base:
+                for herb, sources in standard_members.items():
+                    add(formula, _term_id("herb", herb), "formula_composition", sources, explicit=True)
         for treatment, value in terms["treatment"]:
             add(treatment, prescription_id, "choice", [value, _evidence(sheet, row, "方药（含剂量）")])
 
+    added_herbs = record.get("added_herbs", {})
+    addition_bases = record.get("addition_bases", {})
     for herb in herbs:
-        source = _evidence(sheet, row, "方药（含剂量）", herb)
-        addition = record.get("added_herbs", {}).get(herb)
-        relation = "addition" if addition else "composition"
-        add(prescription_id, _term_id("herb", herb), relation,
-            [source, _evidence(sheet, row, *addition)] if addition else [source],
-            explicit=True, properties=doses.get(herb))
+        herb_id = _term_id("herb", herb)
+        dose = doses.get(herb)
+        value = f"{herb} {dose['dose']}" if dose else herb
+        source = _evidence(sheet, row, "方药（含剂量）", value)
+        add(prescription_id, herb_id, "composition", [source], explicit=True, properties=dose)
+        if herb not in added_herbs:
+            continue
+        addition_id = add(prescription_id, herb_id, "addition",
+                          [source, _evidence(sheet, row, *added_herbs[herb])], explicit=True)
+        if addition_id:
+            for finding, evidence in addition_bases.get(herb, {}).items():
+                add(_term_id("symptom", finding), herb_id, "addition_basis", [_evidence(sheet, row, *evidence)],
+                    explicit=True, properties={"prescriptionId": prescription_id, "additionEdgeId": addition_id})
     return relations

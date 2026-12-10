@@ -9,13 +9,15 @@ from itertools import combinations
 
 from django.core.cache import cache
 from django.db import OperationalError, ProgrammingError
+from django.db.models import Q
 
 from apps.case_rag.models import CaseCorpusDocument
 from apps.case_rag.services import active_release
-from apps.core.models import MedicalCase
-from apps.core.services.case_analysis_figures import formula_names, prescription_herbs
+from apps.core.models import EvidenceRelation, KnowledgeEntity, MedicalCase
+from apps.core.services.case_analysis_figures import DOSE, formula_names, prescription_herbs
 from apps.core.services.case_knowledge_graph import MAX_GRAPH_VISITS, build_case_knowledge_graph
 from apps.core.services.case_research_charts import clinical_patterns, herb_pairs_grid
+from apps.core.services.network_pharmacology import FORMULA_HERB_TYPES
 
 
 FIELD_CONFIG = {
@@ -438,6 +440,8 @@ def _graph_records(rows: list[tuple], *, source: str) -> list[dict]:
             elif normalized_sex in {"女", "女性"}:
                 sex = "女"
 
+        herbs = case_field_values(data, "herb")
+        additions, addition_bases = _recorded_additions(data, prescription_herbs(prescription_text), findings)
         records.append({
             "case_group": group_key,
             "explicit_group": explicit_group,
@@ -453,34 +457,115 @@ def _graph_records(rows: list[tuple], *, source: str) -> list[dict]:
             "tongue": case_field_values(data, "tongue"),
             "pulse": case_field_values(data, "pulse"),
             "formulas": formulas,
-            "herbs": case_field_values(data, "herb"),
+            "herbs": herbs,
             "prescription_text": prescription_text,
             "findings": findings,
-            "base_formula": (formulas[0] if len(formulas) == 1
-                             and re.search(rf"{re.escape(formulas[0])}\s*(?:加|化裁)", formula_text) else None),
-            "added_herbs": _recorded_additions(data, formulas, prescription_herbs(prescription_text)),
+            "base_formula": formulas[0] if len(formulas) == 1 and formulas[0] in formula_names(formula_text) else None,
+            "added_herbs": additions,
+            "addition_bases": addition_bases,
         })
     return records
 
 
-def _recorded_additions(data: dict, formulas: list[str], herbs: list[str]) -> dict:
-    listed_herbs = set(herbs)
-    additions = {}
-    for field in ("处方", "按语点评"):
-        text = data.get(field)
-        if not isinstance(text, str):
+ADDITION_CUE = re.compile(r"加用|加入|另加|再加|加(?!减|味|重|剧|强|量|大|倍)")
+CONDITIONAL_ADDITION = re.compile(r"若|倘若|假如|可酌|可以|建议|考虑|未予|未加|不可")
+ADDITION_SEPARATOR = re.compile(r"\s*[、，,及和与]\s*")
+
+
+def _added_names(tail, name_pattern):
+    names, end = [], 0
+    match = name_pattern.match(tail)
+    while match:
+        names.append(match["herb"])
+        end = match.end()
+        dose = DOSE.match(tail, end)
+        if dose:
+            end = dose.end()
+        separator = ADDITION_SEPARATOR.match(tail, end)
+        match = name_pattern.match(tail, separator.end()) if separator else None
+    return names, end
+
+
+def _recorded_additions(data, herbs, findings):
+    if not herbs:
+        return {}, {}
+    herb_terms = "|".join(re.escape(name) for name in sorted(herbs, key=lambda item: (-len(item), item)))
+    name_pattern = re.compile(
+        rf"\s*(?P<herb>{herb_terms})(?=$|[\s、，,及和与()\d。；;]|各|以|为|用于|针对)"
+    )
+    finding_terms = "|".join(re.escape(name) for name in sorted(findings, key=lambda item: (-len(item), item)))
+    before = after = None
+    if finding_terms:
+        before = re.compile(
+            rf"(?:因(?:见|有|其)?|针对|为(?:缓解|治疗|改善))\s*(?P<finding>{finding_terms})\s*[，,]?\s*$"
+            rf"|(?P<finding_as_condition>{finding_terms})者\s*[，,]?\s*$"
+        )
+        after = re.compile(
+            rf"^[，,]?\s*(?:以(?:缓解|治疗|改善)|用于(?:缓解|治疗|改善)?|针对|为(?:缓解|治疗|改善))"
+            rf"\s*(?P<finding>{finding_terms})(?=$|[，,；;\s])"
+        )
+    additions, bases = {}, {}
+    for field in ("处方", "方药（含剂量）", "按语点评"):
+        value = data.get(field)
+        if not isinstance(value, str):
             continue
-        for formula in formulas:
-            pattern = rf"{re.escape(formula)}\s*(?:加用|加)\s*([\u4e00-\u9fff]{{1,8}}(?:[、，,][\u4e00-\u9fff]{{1,8}}){{0,14}})"
-            for match in re.finditer(pattern, text):
-                names = re.split(r"[、，,]", match.group(1))
-                if field == "按语点评":
-                    names[-1] = re.split(r"是|为|以|用于", names[-1], maxsplit=1)[0]
-                if not all(name in listed_herbs for name in names):
+        for sentence in re.split(r"[。；;！!？?\r\n]", value):
+            for cue in ADDITION_CUE.finditer(sentence):
+                prefix = sentence[:cue.start()]
+                if CONDITIONAL_ADDITION.search(prefix) or re.search(r"可(?:适当|选择)?\s*$", prefix):
                     continue
-                for name in names:
-                    additions.setdefault(name, (field, f"{formula}加{'、'.join(names)}"))
-    return additions
+                explicit_before = before.search(prefix) if before else None
+                if (
+                    field == "按语点评" and cue.group() == "加" and not explicit_before
+                    and not re.search(r"[汤丸散饮方]\s*$", prefix)
+                ):
+                    continue
+                names, offset = _added_names(sentence[cue.end():], name_pattern)
+                if not names:
+                    continue
+                end = cue.end() + offset
+                explicit_after = after.match(sentence[end:]) if after else None
+                for herb in names:
+                    additions.setdefault(herb, (field, sentence[cue.start():end]))
+                    if explicit_before:
+                        finding = explicit_before["finding"] or explicit_before["finding_as_condition"]
+                        bases.setdefault(herb, {}).setdefault(finding, (field, sentence[explicit_before.start():end]))
+                    if explicit_after:
+                        finding = explicit_after["finding"]
+                        bases.setdefault(herb, {}).setdefault(finding, (field, sentence[cue.start():end + explicit_after.end()]))
+    return additions, bases
+
+
+def _catalog_formula_members(formulas):
+    if not formulas:
+        return {}
+    relations = EvidenceRelation.objects.filter(
+        is_active=True, source_release__source__enabled=True, relation_type__in=FORMULA_HERB_TYPES,
+        subject__entity_type=KnowledgeEntity.EntityType.FORMULA, subject__label__in=formulas, subject__is_active=True,
+        object__entity_type=KnowledgeEntity.EntityType.HERB, object__is_active=True,
+    ).filter(
+        Q(subject__source_release__isnull=True) | Q(subject__source_release__source__enabled=True),
+        Q(object__source_release__isnull=True) | Q(object__source_release__source__enabled=True),
+    ).order_by("subject__label", "subject_id", "object__label", "id").values_list(
+        "subject__label", "subject_id", "object__label",
+        "source_release__source__name", "source_release__version", "source_record_id",
+    )
+    by_formula = {}
+    for label, formula_id, herb, source, version, record_id in relations.iterator():
+        members = by_formula.setdefault(label, {}).setdefault(formula_id, {})
+        members.setdefault(herb, []).append({
+            "field": "方剂目录", "value": f"{source} · {version}", "sourceRecordId": record_id,
+        })
+    result = {}
+    for label, identities in by_formula.items():
+        if len({frozenset(members) for members in identities.values()}) != 1:
+            # Homonymous catalogue formulas with conflicting recipes cannot identify one base composition.
+            continue
+        result[label] = {}
+        for members in identities.values():
+            for herb, evidence in members.items():
+                result[label].setdefault(herb, []).extend(evidence)
+    return result
 
 
 def _knowledge_graph(*, user, source: str, category: str = "") -> tuple[dict, dict, int]:
@@ -519,7 +604,8 @@ def _knowledge_graph(*, user, source: str, category: str = "") -> tuple[dict, di
     if not records:
         raise CaseVisualizationUnavailable("当前数据范围内没有可构建图谱的医案记录。")
     sheets = sorted({record["source_sheet"] for record in records})
-    graph = build_case_knowledge_graph(records, sheets[0] if len(sheets) == 1 else "医案库")
+    formula_members = _catalog_formula_members({record["base_formula"] for record in records if record["base_formula"]})
+    graph = build_case_knowledge_graph(records, sheets[0] if len(sheets) == 1 else "医案库", formula_members=formula_members)
     graph["charts"] = clinical_patterns(records[:graph["includedVisitCount"]])["charts"]
     graph.update({
         "analysisKind": "case_visualization",

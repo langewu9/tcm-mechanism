@@ -15,7 +15,7 @@ export type CaseVisualizationMetadata = {
   fields: CaseVisualizationField[];
   categories: Array<{ key: string; label: string; count: number }>;
 };
-export type CaseGraphEvidence = { sheet: string; row: number; field: string; value?: string };
+export type CaseGraphEvidence = { sheet?: string; row?: number; field: string; value?: string; sourceRecordId?: string };
 export type CaseGraphNode = {
   id: string;
   type: string;
