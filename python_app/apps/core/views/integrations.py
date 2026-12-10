@@ -6,7 +6,6 @@ import json
 import time
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import DatabaseError, connection
@@ -23,8 +22,8 @@ from apps.core.permissions import IsPlatformAdministrator
 from apps.core.services.case_analysis import (
     MAX_MODEL_RESPONSE_BYTES,
     _NoRedirect,
-    _is_local_or_private_host,
     case_model_configuration,
+    configured_case_model_endpoint,
 )
 from apps.core.services.chembl import ChemblServiceError, search_molecules
 from apps.core.services.component_names import compare_components_multilingual
@@ -139,17 +138,13 @@ class IntegrationStatusView(APIView):
 
 
 def _test_model_connection():
-    configuration = case_model_configuration()
-    if not configuration["configured"]:
-        return False, 503, None, "尚未配置受信任的本机/内网模型。"
-
-    base_url = str(settings.CASE_MODEL_BASE_URL or "").strip().rstrip("/")
-    parsed = urlsplit(base_url)
-    if not parsed.hostname or not _is_local_or_private_host(parsed.hostname):
-        return False, 400, None, "模型地址必须是受信任的本机或内网地址。"
+    endpoint = configured_case_model_endpoint()
+    if endpoint is None:
+        return False, 503, None, "尚未配置受信任的本机/内网模型。非环回连接须使用 HTTPS。"
+    base_url, model_name, model_version = endpoint
 
     payload = {
-        "model": configuration["name"],
+        "model": model_name,
         "temperature": 0,
         "max_tokens": 16,
         "messages": [
@@ -178,8 +173,8 @@ def _test_model_connection():
         if not isinstance(content, str) or not content.strip():
             raise ValueError("empty model response")
         return True, status_code, {
-            "model": configuration["name"],
-            "version": configuration["version"],
+            "model": model_name,
+            "version": model_version,
             "response": content[:80],
         }, None
     except urllib.error.HTTPError as exc:

@@ -9,9 +9,12 @@ from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.core.models import AnalysisTask, MedicalCase, MedicalCaseCandidate
-from apps.core.services.case_analysis import CaseModelUnavailable, _local_model_response, case_input_sha256
+from apps.core.services.case_analysis import (
+    CaseModelUnavailable, _local_model_response, case_input_sha256, case_model_configuration,
+)
 from apps.core.services.research_assistant import _validated_model_text
 from apps.core.tasks import run_case_analysis_task, run_research_assistant_task
+from apps.core.views.integrations import _test_model_connection
 
 
 MODEL_SETTINGS = {
@@ -40,6 +43,44 @@ class LocalModelConnectorContractTests(SimpleTestCase):
             if kind == "case":
                 return _local_model_response({"deidentifiedText": "咳嗽"})
             return _validated_model_text("有哪些证据？", {"entities": [{"refId": "entity:7"}], "relations": []})[0]
+
+    def test_http_is_allowed_only_on_worker_loopback(self):
+        configurations = [
+            ("http://localhost:8000/v1", True),
+            ("http://127.0.0.1:8000/v1", True),
+            ("http://[::1]:8000/v1", True),
+            ("http://192.168.20.25:8000/v1", False),
+            ("http://[fd12::1]:8000/v1", False),
+            ("http://host.docker.internal:8000/v1", False),
+            ("https://192.168.20.25:8000/v1", True),
+            ("https://host.docker.internal:8000/v1", True),
+            ("https://public-model.example/v1", False),
+        ]
+        for base_url, configured in configurations:
+            with self.subTest(base_url=base_url), override_settings(CASE_MODEL_BASE_URL=base_url):
+                self.assertIs(case_model_configuration()["configured"], configured)
+
+    @override_settings(CASE_MODEL_BASE_URL="http://192.168.20.25:8000/v1")
+    @patch("urllib.request.build_opener")
+    def test_all_model_entry_points_refuse_private_http_before_sending(self, opener):
+        with self.assertRaisesRegex(CaseModelUnavailable, "HTTPS"):
+            _local_model_response({"deidentifiedText": "合成病例"})
+        with self.assertRaisesRegex(CaseModelUnavailable, "HTTPS"):
+            _validated_model_text("合成问题", {"entities": [], "relations": []})
+        ok, status_code, _data, message = _test_model_connection()
+        self.assertFalse(ok)
+        self.assertEqual(status_code, 503)
+        self.assertIn("HTTPS", message)
+        opener.assert_not_called()
+
+    @override_settings(CASE_MODEL_BASE_URL="https://host.docker.internal:8000/v1")
+    @patch("urllib.request.build_opener")
+    def test_case_model_uses_the_configured_https_endpoint(self, opener):
+        content = {"observations": [], "syndromeCandidates": [], "formulaCandidates": []}
+        opener.return_value.open.return_value = io.BytesIO(response_bytes(content))
+        self.assertEqual(_local_model_response({"deidentifiedText": "合成病例"}), content)
+        request = opener.return_value.open.call_args.args[0]
+        self.assertEqual(request.full_url, "https://host.docker.internal:8000/v1/chat/completions")
 
     def test_completed_and_legacy_envelopes_remain_supported(self):
         for finish_reason in ("stop", None):

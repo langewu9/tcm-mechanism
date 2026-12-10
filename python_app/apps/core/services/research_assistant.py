@@ -6,7 +6,6 @@ import json
 import logging
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db.models import Q
@@ -17,9 +16,8 @@ from .case_analysis import (
     CaseModelUnavailable,
     MAX_MODEL_RESPONSE_BYTES,
     _NoRedirect,
-    _is_local_or_private_host,
     _model_json_object,
-    case_model_configuration,
+    configured_case_model_endpoint,
 )
 
 
@@ -164,22 +162,10 @@ def _bounded_model_evidence(question: str, evidence: dict) -> tuple[dict, bool]:
 
 
 def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str, str]]:
-    configuration = case_model_configuration()
-    if not configuration["configured"]:
-        raise CaseModelUnavailable("平台尚未完整配置受信任的本机/内网模型地址、名称和实际版本。")
-
-    base_url = str(settings.CASE_MODEL_BASE_URL or "").strip().rstrip("/")
-    parsed = urlsplit(base_url)
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-        or parsed.query
-        or parsed.fragment
-        or not _is_local_or_private_host(parsed.hostname)
-    ):
-        raise CaseModelUnavailable("科研助手模型地址必须是受信任的本机或内网地址。")
+    endpoint = configured_case_model_endpoint()
+    if endpoint is None:
+        raise CaseModelUnavailable("平台尚未完整配置本机/内网模型地址、名称和版本。非环回连接须使用 HTTPS。")
+    base_url, model_name, model_version = endpoint
 
     system_prompt = (
         "你是中医药科研证据整理助手，不提供诊断或治疗建议。只基于输入的本地知识库记录回答；"
@@ -194,7 +180,7 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
     if len(user_content) > settings.CASE_ANALYSIS_MAX_INPUT_CHARS:
         raise ResearchAssistantError("问题与关联证据超过模型输入上限，请减少选择的知识实体。")
     payload = {
-        "model": configuration["name"],
+        "model": model_name,
         "temperature": 0,
         "max_tokens": 1200,
         "response_format": {"type": "json_object"},
@@ -259,7 +245,7 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
         "citations": valid_citations,
         "uncertainties": uncertainties,
         "modelEvidenceTruncated": evidence_truncated,
-    }, {"name": str(configuration["name"]), "version": str(configuration["version"])}
+    }, {"name": model_name, "version": model_version}
 
 
 def run_research_assistant(task: AnalysisTask) -> dict:
