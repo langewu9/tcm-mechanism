@@ -109,10 +109,12 @@ class CaseVisualizationView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(operation_id="case_visualization_metadata", responses=OpenApiTypes.OBJECT)
-    def get(self, request, task_id=None):
-        if task_id is not None:
-            return self._get_graph_page(request, task_id)
+    @extend_schema(
+        operation_id="case_visualization_metadata",
+        parameters=[CaseVisualizationMetadataQuerySerializer],
+        responses=OpenApiTypes.OBJECT,
+    )
+    def get(self, request):
         params = CaseVisualizationMetadataQuerySerializer(data={
             "source": request.query_params.get("source", "reference"),
             "category": request.query_params.get("category", ""),
@@ -127,8 +129,61 @@ class CaseVisualizationView(APIView):
         except CaseVisualizationUnavailable as exc:
             raise CaseVisualizationUnavailableAPI(str(exc)) from exc
 
-    @extend_schema(operation_id="case_visualization_graph_page", responses=OpenApiTypes.OBJECT)
-    def _get_graph_page(self, request, task_id):
+    @extend_schema(request=CaseVisualizationRequestSerializer, responses=AnalysisTaskSerializer)
+    def post(self, request):
+        serializer = CaseVisualizationRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        values = serializer.validated_data
+        try:
+            result = build_case_visualization(user=request.user, values=values)
+        except CaseVisualizationUnavailable as exc:
+            raise serializers.ValidationError({"detail": str(exc)}) from exc
+        now = timezone.now()
+        saved = AnalysisTask.objects.create(
+            owner=request.user,
+            created_by=request.user,
+            task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
+            status=AnalysisTask.Status.SUCCEEDED,
+            input_parameters={
+                "analysisKind": "case_visualization",
+                "name": f"医案{ {'frequency': '频数统计', 'medication': '用药特征', 'association': '药物关联分析', 'clustering': '药物聚类', 'patterns': '证治关联', 'relations': '知识图谱'}[values['analysis']] }",
+                "analysis": values["analysis"],
+                "source": values["source"],
+                "category": values.get("category", ""),
+                "visitScope": values.get("visit_scope", "all"),
+                "field": values.get("field"),
+                "topN": values.get("top_n"),
+                "minSupportPercent": values.get("min_support_percent"),
+                "minConfidencePercent": values.get("min_confidence_percent"),
+                "minLift": values.get("min_lift"),
+                "clusterCount": values.get("cluster_count"),
+            },
+            progress=100,
+            result=result,
+            started_at=now,
+            finished_at=now,
+        )
+        resources = [saved]
+        if values["source"] == "mine":
+            resources = chain(resources, MedicalCase.objects.filter(
+                owner=request.user, archived_at__isnull=True,
+            ).only("id", "owner_id")[:250])
+        mark_sensitive_access(request, operation="case_visualization.create", action="analyze", resources=resources)
+        response_task = AnalysisTask.objects.defer("result").get(pk=saved.pk)
+        return Response(AnalysisTaskSerializer(response_task).data, status=status.HTTP_201_CREATED)
+
+
+class CaseVisualizationGraphPageView(APIView):
+    """Read a page of the graph belonging to an authorized task."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        operation_id="case_visualization_graph_page",
+        parameters=[CaseGraphPageQuerySerializer],
+        responses=OpenApiTypes.OBJECT,
+    )
+    def get(self, request, task_id):
         task = AnalysisTask.objects.filter(
             pk=task_id,
             task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
@@ -262,55 +317,16 @@ class CaseVisualizationView(APIView):
             "nodes": node_page,
         })
 
-    @extend_schema(request=CaseVisualizationRequestSerializer, responses=AnalysisTaskSerializer)
-    def post(self, request):
-        serializer = CaseVisualizationRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        values = serializer.validated_data
-        try:
-            result = build_case_visualization(user=request.user, values=values)
-        except CaseVisualizationUnavailable as exc:
-            raise serializers.ValidationError({"detail": str(exc)}) from exc
-        now = timezone.now()
-        saved = AnalysisTask.objects.create(
-            owner=request.user,
-            created_by=request.user,
-            task_type=AnalysisTask.TaskType.CASE_VISUALIZATION,
-            status=AnalysisTask.Status.SUCCEEDED,
-            input_parameters={
-                "analysisKind": "case_visualization",
-                "name": f"医案{ {'frequency': '频数统计', 'medication': '用药特征', 'association': '药物关联分析', 'clustering': '药物聚类', 'patterns': '证治关联', 'relations': '知识图谱'}[values['analysis']] }",
-                "analysis": values["analysis"],
-                "source": values["source"],
-                "category": values.get("category", ""),
-                "visitScope": values.get("visit_scope", "all"),
-                "field": values.get("field"),
-                "topN": values.get("top_n"),
-                "minSupportPercent": values.get("min_support_percent"),
-                "minConfidencePercent": values.get("min_confidence_percent"),
-                "minLift": values.get("min_lift"),
-                "clusterCount": values.get("cluster_count"),
-            },
-            progress=100,
-            result=result,
-            started_at=now,
-            finished_at=now,
-        )
-        resources = [saved]
-        if values["source"] == "mine":
-            resources = chain(resources, MedicalCase.objects.filter(
-                owner=request.user, archived_at__isnull=True,
-            ).only("id", "owner_id")[:250])
-        mark_sensitive_access(request, operation="case_visualization.create", action="analyze", resources=resources)
-        response_task = AnalysisTask.objects.defer("result").get(pk=saved.pk)
-        return Response(AnalysisTaskSerializer(response_task).data, status=status.HTTP_201_CREATED)
-
 
 class CaseVisualizationExportView(APIView):
     """Stream full graph JSON for download; only called on explicit user request."""
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        operation_id="case_visualization_graph_export",
+        responses={(200, "application/json"): OpenApiTypes.OBJECT},
+    )
     def get(self, request, task_id):
         import json
         from django.http import StreamingHttpResponse

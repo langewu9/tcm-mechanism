@@ -2,7 +2,11 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from ..views import AnalysisTaskViewSet, MedicalCaseViewSet, ResearchAssistantView, ResearchDatasetViewSet, ResearchDashboardView
-from ..views.case_visualization import CaseVisualizationView, CaseVisualizationExportView
+from ..views.case_visualization import (
+    CaseVisualizationExportView,
+    CaseVisualizationGraphPageView,
+    CaseVisualizationView,
+)
 from ..views.research import VisualizationArtifactDownloadView
 from ..views.text_analysis import TextAnalysisView
 
@@ -17,7 +21,7 @@ urlpatterns = [
     path("assistant/", ResearchAssistantView.as_view(), name="research-assistant"),
     path("text-analysis/", TextAnalysisView.as_view(), name="text-analysis"),
     path("case-visualizations/", CaseVisualizationView.as_view(), name="case-visualizations"),
-    path("case-visualizations/<int:task_id>/graph/", CaseVisualizationView.as_view(), name="case-visualization-graph"),
+    path("case-visualizations/<int:task_id>/graph/", CaseVisualizationGraphPageView.as_view(), name="case-visualization-graph"),
     path("case-visualizations/<int:task_id>/graph/export/", CaseVisualizationExportView.as_view(), name="case-visualization-export"),
     path("", include(router.urls)),
     path(

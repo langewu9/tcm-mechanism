@@ -3,6 +3,8 @@ import re
 from django.conf import settings
 from django.core.files.storage import default_storage
 from django.db import transaction
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from ..exceptions import ResourceConflict
@@ -341,6 +343,7 @@ class AnalysisTaskSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    @extend_schema_field(OpenApiTypes.ANY)
     def get_result(self, obj):
         if obj.task_type == AnalysisTask.TaskType.CASE_VISUALIZATION:
             result = getattr(obj, "result", {})
