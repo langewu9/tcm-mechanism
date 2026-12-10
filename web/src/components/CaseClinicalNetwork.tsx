@@ -215,6 +215,25 @@ export function CaseClinicalNetwork({
     label: edge.label,
     color: relationColors[edge.type] ?? "#61798c",
   }])).values()], [filteredGroups]);
+  const medicationRows = useMemo(() => {
+    const byHerb = new Map<string, ClinicalGraphEdge[]>();
+    for (const edge of scopeRows) {
+      if (edge.type !== "composition" && edge.type !== "addition") continue;
+      const herbId = [edge.source, edge.target].find(id => nodes.get(id)?.type === "herb");
+      if (!herbId) continue;
+      const rows = byHerb.get(herbId) ?? [];
+      if (!rows.some(row => row.visitId === edge.visitId && row.properties.dose === edge.properties.dose)) {
+        rows.push(edge);
+      }
+      byHerb.set(herbId, rows);
+    }
+    return byHerb;
+  }, [scopeRows, nodes]);
+  function inlineDose(id: string) {
+    const rows = medicationRows.get(id) ?? [];
+    if (new Set(rows.map(row => row.visitId)).size !== 1) return "";
+    return [...new Set(rows.map(row => row.properties.dose).filter(Boolean))].join(" / ");
+  }
   const addedHerbs = useMemo(() => new Set(filteredGroups.filter(edge => edge.type === "addition").map(edge => edge.target)), [filteredGroups]);
   const adjacent = new Set(filteredGroups.flatMap(edge => [edge.source, edge.target]));
 
@@ -385,6 +404,7 @@ export function CaseClinicalNetwork({
             const point = layout.points.get(node.id)!;
             const source = nodes.get(node.id)!;
             const kind = kinds[node.type];
+            const dose = node.type === "herb" ? inlineDose(node.id) : "";
             return <button type="button" key={node.id} className="case-clinical-node"
               data-addition={addedHerbs.has(node.id)} data-dim={Boolean(selectedNode && !adjacent.has(node.id))}
               style={{
@@ -392,11 +412,14 @@ export function CaseClinicalNetwork({
                 top: `${100 * point.y / layout.height}%`,
                 color: kind?.color,
               }}
-              aria-label={`${kind?.label ?? source.typeLabel} · ${nodeTitle(node.id)}`}
+              aria-label={`${kind?.label ?? source.typeLabel} · ${nodeTitle(node.id)}${dose ? " " + dose : ""}`}
               aria-pressed={selectedNode === node.id} title={nodeTitle(node.id)}
               onClick={() => { setSelectedEdge(""); setSelectedNode(selectedNode === node.id ? "" : node.id); }}>
               <span className="case-clinical-dot"><b>{kind?.label.split("／")[0] ?? source.typeLabel}</b></span>
-              <span className="case-clinical-label">{node.id.startsWith("prescription:") ? nodeTitle(node.id) : node.label}</span>
+              <span className="case-clinical-label" data-dose={Boolean(dose)}>
+                {node.id.startsWith("prescription:") ? nodeTitle(node.id) : node.label}
+                {dose && <span className="case-clinical-dose"> {dose}</span>}
+              </span>
             </button>;
           })}
         </div>
@@ -407,11 +430,20 @@ export function CaseClinicalNetwork({
           <p>{activeEdge.explicit ? "原文明确记载" : "由结构化字段推导的同诊关系"} · {activeSourceRows.length} 个来源诊次</p>
           <details open><summary>来源病例与诊次</summary><ul>{activeSourceRows.slice(0, 30).map(([visitId, rows]) => <li key={visitId}>
             <button className="case-clinical-source-btn" type="button" onClick={() => openVisit(visitId)}>{visitTitle(visitId)}</button>
-            <span> · {rows.map(row => row.evidence.map(item => `${item.field}${item.value ? `「${item.value}」` : ""}`).join(" / ")).join("；")}</span>
+            <span> · {rows.map(row => [
+              row.properties.dose ? `剂量 ${row.properties.dose}` : "",
+              row.properties.preparation ? `用法 ${row.properties.preparation}` : "",
+              ...row.evidence.map(item => `${item.field}${item.value ? `「${item.value}」` : ""}`),
+            ].filter(Boolean).join(" / ")).join("；")}</span>
           </li>)}</ul>{activeSourceRows.length > 30 && <p>此处显示前 30 个来源诊次。</p>}</details>
         </> : activeNode ? <>
           <strong>{nodeTitle(activeNode.id)}</strong>
           <p>当前范围有 {filteredGroups.filter(edge => edge.source === activeNode.id || edge.target === activeNode.id).length} 条原始关系直接涉及此实体。</p>
+          {activeNode.type === "herb" && (medicationRows.get(activeNode.id)?.length ?? 0) > 0 &&
+            <details open><summary>各诊实际用药</summary><ul>{medicationRows.get(activeNode.id)?.slice(0, 30).map(row => <li key={row.id}>
+              <button className="case-clinical-source-btn" type="button" onClick={() => openVisit(row.visitId)}>{visitTitle(row.visitId)}</button>
+              <span> · {row.properties.dose || "剂量未记录"}{row.properties.preparation ? ` · ${row.properties.preparation}` : ""}</span>
+            </li>)}</ul></details>}
           {activeNode.type === "prescription" && mode !== "visit" && visitRows.has(prescriptionVisit(activeNode.id)) &&
             <button className="btn btn-secondary" type="button" onClick={() => openVisit(prescriptionVisit(activeNode.id))}>查看这一诊</button>}
           {activeNode.type !== "visit" && <button className="btn btn-secondary" type="button" onClick={() => {

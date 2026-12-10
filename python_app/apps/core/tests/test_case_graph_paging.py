@@ -4,13 +4,40 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import DatabaseError
+from django.test import SimpleTestCase
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APITestCase
 from rest_framework.throttling import ScopedRateThrottle
 
 from apps.core.models import AnalysisTask, MedicalCase, SensitiveAccessEvent
+from apps.core.services.case_knowledge_graph import build_case_knowledge_graph
 from apps.core.throttling import CaseVisualizationSubmissionThrottle, ResearchSubmissionThrottle
+
+
+class CaseGraphPrescriptionTests(SimpleTestCase):
+    def test_doses_belong_to_actual_prescriptions_by_visit(self):
+        visits = [
+            {"case_group": "sample", "source_row": row, "ordinal": row - 1,
+             "herbs": ["黄芪"], "prescription_text": f"黄芪{dose}g"}
+            for row, dose in ((2, 30), (3, 45))
+        ]
+        graph = build_case_knowledge_graph(visits, "测试工作表")
+        herb, = [node for node in graph["nodes"] if node["type"] == "herb"]
+        self.assertNotIn("dose", herb["properties"])
+        recorded = [edge for edge in graph["clinicalEdges"] if edge["type"] == "composition"]
+        self.assertEqual([(edge["visitId"], edge["target"], edge["properties"]["dose"]) for edge in recorded],
+                         [("visit:00001", herb["id"], "30g"), ("visit:00002", herb["id"], "45g")])
+
+    def test_shared_and_repeated_doses_are_kept(self):
+        record = {"case_group": "sample", "source_row": 2, "ordinal": 1,
+                  "herbs": ["茯苓", "泽泻", "黄芪"],
+                  "prescription_text": "茯苓，泽泻各10g；黄芪30g，黄芪45g"}
+        graph = build_case_knowledge_graph([record], "测试工作表")
+        names = {node["id"]: node["label"] for node in graph["nodes"]}
+        actual = {names[edge["target"]]: edge["properties"]["dose"]
+                  for edge in graph["clinicalEdges"] if edge["type"] == "composition"}
+        self.assertEqual(actual, {"茯苓": "10g", "泽泻": "10g", "黄芪": "30g / 45g"})
 
 
 class CaseGraphPagingTests(APITestCase):

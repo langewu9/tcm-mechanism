@@ -209,6 +209,8 @@
   background: #fbfcfef2;
   border-radius: 4px;
 }
+.case-clinical-label[data-dose="true"] { max-width: min(16em, 14cqw); }
+.case-clinical-dose { color: #204459; font-variant-numeric: tabular-nums; }
 .case-clinical-network button.case-clinical-node:is(:hover, :focus-visible, [aria-pressed="true"]) { z-index: 5; }
 .case-clinical-node:is(:hover, :focus-visible, [aria-pressed="true"]) .case-clinical-label { max-width: 16em; white-space: normal; }
 .case-clinical-legend .case-clinical-relation-key { width: 18px; height: 3px; border-radius: 2px; }

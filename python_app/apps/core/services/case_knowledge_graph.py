@@ -74,25 +74,48 @@ def _herb_dose_details(text: str | None, recognized: list[str]) -> dict[str, dic
     if not text or not recognized:
         return {}
     recognized_set = set(recognized)
-    details: dict[str, dict[str, str]] = {}
+    doses: dict[str, list[str]] = defaultdict(list)
+    preparations: dict[str, list[str]] = defaultdict(list)
+    pending = []
     preparation_words = r"先煎|后下|后入|包煎|冲服|另煎|烊化"
+
+    def names_in(fragment):
+        name_text = fragment.rsplit(":", 1)[-1].strip(" 、")
+        note = re.findall(preparation_words, name_text)
+        name_text = re.sub(r"\([^)]*\)", " ", name_text)
+        name_text = re.sub(r"^(?:方药|药物|组成|处方|加用|加入)[：:]?", "", name_text.strip())
+        name_text = re.sub(rf"(?:{preparation_words})$", "", name_text.strip())
+        names = [re.sub(r"各$", "", item.strip()) for item in re.split(r"[、＋+/]", name_text)]
+        return [name for name in names if NAME.fullmatch(name)], note
+
     for part in re.split(r"[,;。\n]", unicodedata.normalize("NFKC", text)):
         matches = list(DOSE.finditer(part))
+        if not matches:
+            names, _ = names_in(part)
+            pending = (pending + names)[-12:] if names else []
+            continue
         previous_end = 0
         for dose in matches:
-            name_text = part[previous_end:dose.start()].rsplit(":", 1)[-1].strip(" 、")
+            names, notes = names_in(part[previous_end:dose.start()])
             suffix = re.match(rf"\s*\((?:{preparation_words})\)", part[dose.end():])
             previous_end = dose.end() + (suffix.end() if suffix else 0)
-            preparation = "、".join(dict.fromkeys(re.findall(preparation_words, name_text + (suffix.group() if suffix else ""))))
-            name_text = re.sub(r"\([^)]*\)", " ", name_text)
-            name_text = re.sub(r"^(?:方药|药物|组成|处方)[：:]?", "", name_text.strip())
-            name_text = re.sub(rf"(?:{preparation_words})$", "", name_text.strip())
-            candidates = [re.sub(r"各$", "", value.strip()) for value in re.split(r"[、＋+/]", name_text)]
-            dose_text = re.sub(r"各", "", dose.group()).strip()
-            for name in (candidates if "各" in dose.group() else candidates[-1:]):
-                if NAME.fullmatch(name) and name in recognized_set:
-                    details[name] = {"dose": dose_text, **({"preparation": preparation} if preparation else {})}
-    return details
+            if suffix:
+                notes.extend(re.findall(preparation_words, suffix.group()))
+            dose_text = dose.group().removeprefix("各").strip()
+            attributed = pending + names if "各" in dose.group() else names[-1:]
+            for name in attributed:
+                if name in recognized_set and dose_text not in doses[name]:
+                    doses[name].append(dose_text)
+            # Preparation belongs to the adjacent named drug even when the dose is shared.
+            if len(names) == 1 and names[0] in recognized_set and notes:
+                preparations[names[0]].extend(notes)
+            pending = []
+    return {
+        name: {"dose": " / ".join(values), **(
+            {"preparation": "、".join(dict.fromkeys(preparations[name]))} if preparations[name] else {}
+        )}
+        for name, values in doses.items()
+    }
 
 
 def build_case_knowledge_graph(records: list[dict], sheet_name: str) -> dict:
