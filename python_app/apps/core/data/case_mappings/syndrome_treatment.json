@@ -1,0 +1,518 @@
+[
+  {
+    "id": "ST-PF-01",
+    "syndrome": "阴虚肺燥证",
+    "treatments": [
+      "滋阴润肺",
+      "清热生津"
+    ],
+    "source": "PF2024",
+    "page": "247",
+    "section": "3.1.1",
+    "quote": "滋阴润肺、清热生津",
+    "scope": "肺纤维化，阴虚肺燥证",
+    "westernCodes": [
+      "ipf",
+      "pf",
+      "secondary",
+      "fibrotic_ild"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-PF-02",
+    "syndrome": "肺脾气虚证",
+    "treatments": [
+      "温肺益气",
+      "补脾生金"
+    ],
+    "source": "PF2024",
+    "page": "247",
+    "section": "3.1.2",
+    "quote": "温肺益气、补脾生金",
+    "scope": "肺纤维化，肺脾气虚证",
+    "westernCodes": [
+      "ipf",
+      "pf",
+      "secondary",
+      "fibrotic_ild"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-PF-03",
+    "syndrome": "肺肾两虚证",
+    "treatments": [
+      "滋阴补肾",
+      "温补肺肾"
+    ],
+    "source": "PF2024",
+    "page": "247",
+    "section": "3.1.3",
+    "quote": "滋阴补肾或温补肺肾",
+    "scope": "肺纤维化，肺肾两虚证",
+    "westernCodes": [
+      "ipf",
+      "pf",
+      "secondary",
+      "fibrotic_ild"
+    ],
+    "condition": "原文为二选一，需辨寒热虚损，不按同次同时施行处理。"
+  },
+  {
+    "id": "ST-PF-04",
+    "syndrome": "痰热壅肺证",
+    "treatments": [
+      "宣降肺气",
+      "清热化痰"
+    ],
+    "source": "PF2024",
+    "page": "248",
+    "section": "3.1.4",
+    "quote": "宣降肺气、清热化痰",
+    "scope": "肺纤维化，痰热壅肺证",
+    "westernCodes": [
+      "ipf",
+      "pf",
+      "secondary",
+      "fibrotic_ild"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-PF-05",
+    "syndrome": "痰湿阻肺证",
+    "treatments": [
+      "祛痰降逆",
+      "止咳平喘"
+    ],
+    "source": "PF2024",
+    "page": "248",
+    "section": "3.1.5",
+    "quote": "祛痰降逆、止咳平喘",
+    "scope": "肺纤维化，痰湿阻肺证",
+    "westernCodes": [
+      "ipf",
+      "pf",
+      "secondary",
+      "fibrotic_ild"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-PF-06",
+    "syndrome": "瘀损肺络证",
+    "treatments": [
+      "活血化瘀",
+      "通络平喘"
+    ],
+    "source": "PF2024",
+    "page": "248",
+    "section": "3.1.6",
+    "quote": "活血化瘀、通络平喘",
+    "scope": "肺纤维化，瘀损肺络证",
+    "westernCodes": [
+      "ipf",
+      "pf",
+      "secondary",
+      "fibrotic_ild"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-PF-07",
+    "syndrome": "瘀损肺络证",
+    "treatments": [
+      "活血通络"
+    ],
+    "source": "PF2024",
+    "page": "248",
+    "section": "3.1.6 随证加减",
+    "quote": "若瘀血日久，可考虑加用……活血通络",
+    "scope": "肺纤维化，瘀损肺络证兼瘀血日久",
+    "westernCodes": [
+      "ipf",
+      "pf",
+      "secondary",
+      "fibrotic_ild"
+    ],
+    "condition": "瘀血日久才考虑。"
+  },
+  {
+    "id": "ST-IPF-01",
+    "syndrome": "阴虚肺燥证",
+    "treatments": [
+      "养阴润燥清热"
+    ],
+    "source": "WFCMS2023D",
+    "page": "8",
+    "section": "8.1.1",
+    "quote": "养阴润燥清热",
+    "scope": "特发性肺纤维化主证",
+    "westernCodes": [
+      "ipf"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-IPF-02",
+    "syndrome": "肺气虚证",
+    "treatments": [
+      "补肺益气",
+      "化痰止咳"
+    ],
+    "source": "WFCMS2023D",
+    "page": "8",
+    "section": "8.1.2",
+    "quote": "补肺益气、化痰止咳",
+    "scope": "特发性肺纤维化主证",
+    "westernCodes": [
+      "ipf"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-IPF-03",
+    "syndrome": "肺肾气虚证",
+    "treatments": [
+      "补肺益肾",
+      "纳气平喘"
+    ],
+    "source": "WFCMS2023D",
+    "page": "8",
+    "section": "8.1.3",
+    "quote": "补肺益肾，纳气平喘",
+    "scope": "特发性肺纤维化主证",
+    "westernCodes": [
+      "ipf"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-IPF-04",
+    "syndrome": "痰湿证",
+    "treatments": [
+      "燥湿化痰",
+      "宣降肺气"
+    ],
+    "source": "WFCMS2023D",
+    "page": "9",
+    "section": "8.2.1",
+    "quote": "燥湿化痰，宣降肺气",
+    "scope": "特发性肺纤维化兼证",
+    "westernCodes": [
+      "ipf"
+    ],
+    "condition": "须有痰湿兼证。"
+  },
+  {
+    "id": "ST-IPF-05",
+    "syndrome": "血瘀证",
+    "treatments": [
+      "活血化瘀"
+    ],
+    "source": "WFCMS2023D",
+    "page": "9",
+    "section": "8.2.2",
+    "quote": "活血化瘀",
+    "scope": "特发性肺纤维化兼证",
+    "westernCodes": [
+      "ipf"
+    ],
+    "condition": "须有血瘀兼证。"
+  },
+  {
+    "id": "ST-IPF-06",
+    "syndrome": "气阴两虚证",
+    "treatments": [
+      "益气养阴",
+      "止咳平喘"
+    ],
+    "source": "ZHU2024",
+    "page": "963",
+    "section": "引言末段",
+    "quote": "以益气养阴，止咳平喘",
+    "scope": "气阴两虚型特发性肺纤维化；该文研究干预的治法",
+    "westernCodes": [
+      "ipf"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-AST-01",
+    "syndrome": "风哮证",
+    "treatments": [
+      "祛风解痉",
+      "宣肺平喘"
+    ],
+    "source": "ASTHMA2017",
+    "page": "2",
+    "section": "二（一）1（1）",
+    "quote": "祛风解痉，宣肺平喘",
+    "scope": "支气管哮喘急性发作期",
+    "westernCodes": [
+      "asthma"
+    ],
+    "condition": "须确认为急性发作期。"
+  },
+  {
+    "id": "ST-AST-02",
+    "syndrome": "寒哮证",
+    "treatments": [
+      "宣肺散寒",
+      "化痰平喘"
+    ],
+    "source": "ASTHMA2017",
+    "page": "2",
+    "section": "二（一）1（2）",
+    "quote": "宣肺散寒，化痰平喘",
+    "scope": "支气管哮喘急性发作期",
+    "westernCodes": [
+      "asthma"
+    ],
+    "condition": "须确认为急性发作期。"
+  },
+  {
+    "id": "ST-AST-03",
+    "syndrome": "热哮证",
+    "treatments": [
+      "清热宣肺",
+      "化痰定喘"
+    ],
+    "source": "ASTHMA2017",
+    "page": "2",
+    "section": "二（一）1（3）",
+    "quote": "清热宣肺，化痰定喘",
+    "scope": "支气管哮喘急性发作期",
+    "westernCodes": [
+      "asthma"
+    ],
+    "condition": "须确认为急性发作期。"
+  },
+  {
+    "id": "ST-AST-04",
+    "syndrome": "肺脾气虚证",
+    "treatments": [
+      "健脾益肺",
+      "培土生金"
+    ],
+    "source": "ASTHMA2017",
+    "page": "3",
+    "section": "二（一）3（1）",
+    "quote": "健脾益肺，培土生金",
+    "scope": "支气管哮喘临床缓解期",
+    "westernCodes": [
+      "asthma"
+    ],
+    "condition": "须确认为临床缓解期。"
+  },
+  {
+    "id": "ST-AST-05",
+    "syndrome": "肺肾两虚证",
+    "treatments": [
+      "补益肺肾",
+      "纳气平喘"
+    ],
+    "source": "ASTHMA2017",
+    "page": "3",
+    "section": "二（一）3（2）",
+    "quote": "补益肺肾，纳气平喘",
+    "scope": "支气管哮喘临床缓解期",
+    "westernCodes": [
+      "asthma"
+    ],
+    "condition": "须确认为临床缓解期。"
+  },
+  {
+    "id": "ST-IPF-07",
+    "syndrome": "气虚血瘀证",
+    "treatments": [
+      "益气活血通络"
+    ],
+    "source": "LI2010",
+    "page": "214",
+    "section": "摘要·目的",
+    "quote": "益气活血通络",
+    "scope": "气虚血瘀型特发性肺纤维化；该文研究干预的治法",
+    "westernCodes": [
+      "ipf"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-CAG-01",
+    "syndrome": "脾胃湿热证",
+    "treatments": [
+      "清热化湿",
+      "和中醒脾"
+    ],
+    "source": "CAG2025",
+    "page": "235",
+    "section": "7.2.3",
+    "quote": "清热化湿，和中醒脾",
+    "scope": "慢性萎缩性胃炎，脾胃湿热证",
+    "westernCodes": [
+      "cag"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-CAG-02",
+    "syndrome": "胃络瘀阻证",
+    "treatments": [
+      "理气活血",
+      "化瘀止痛"
+    ],
+    "source": "CAG2025",
+    "page": "235",
+    "section": "7.2.4",
+    "quote": "理气活血，化瘀止痛",
+    "scope": "慢性萎缩性胃炎，胃络瘀阻证",
+    "westernCodes": [
+      "cag"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-CAG-03",
+    "syndrome": "脾胃虚弱证",
+    "treatments": [
+      "健脾和胃",
+      "温中散寒"
+    ],
+    "source": "CAG2025",
+    "page": "235",
+    "section": "7.2.5",
+    "quote": "健脾和胃，温中散寒",
+    "scope": "慢性萎缩性胃炎，脾胃虚弱（脾胃虚寒）证",
+    "westernCodes": [
+      "cag"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-CAG-04",
+    "syndrome": "胃阴不足证",
+    "treatments": [
+      "养阴和胃",
+      "理气止痛"
+    ],
+    "source": "CAG2025",
+    "page": "236",
+    "section": "7.2.6",
+    "quote": "养阴和胃，理气止痛",
+    "scope": "慢性萎缩性胃炎，胃阴不足证",
+    "westernCodes": [
+      "cag"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-PM-01",
+    "syndrome": "肝胃不和证",
+    "treatments": [
+      "疏肝和胃",
+      "理气消痞"
+    ],
+    "source": "PIMAN2023",
+    "page": "365",
+    "section": "4.2.1",
+    "quote": "疏肝和胃，理气消痞",
+    "scope": "痞满，肝胃不和证",
+    "westernCodes": [],
+    "tcmDiagnoses": [
+      "痞满"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-PM-02",
+    "syndrome": "胆胃郁热证",
+    "treatments": [
+      "泻热消痞",
+      "理气开结"
+    ],
+    "source": "PIMAN2023",
+    "page": "365",
+    "section": "4.2.2",
+    "quote": "泻热消痞，理气开结",
+    "scope": "痞满，胆胃郁热证",
+    "westernCodes": [],
+    "tcmDiagnoses": [
+      "痞满"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-PM-03",
+    "syndrome": "痰湿内阻证",
+    "treatments": [
+      "化痰祛湿",
+      "理气和胃"
+    ],
+    "source": "PIMAN2023",
+    "page": "365",
+    "section": "4.2.3",
+    "quote": "化痰祛湿，理气和胃",
+    "scope": "痞满，痰湿内阻证",
+    "westernCodes": [],
+    "tcmDiagnoses": [
+      "痞满"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-PM-04",
+    "syndrome": "脾胃湿热证",
+    "treatments": [
+      "清热化湿",
+      "理气和中"
+    ],
+    "source": "PIMAN2023",
+    "page": "365",
+    "section": "4.2.4",
+    "quote": "清热化湿，理气和中",
+    "scope": "痞满，脾胃湿热证",
+    "westernCodes": [],
+    "tcmDiagnoses": [
+      "痞满"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-PM-05",
+    "syndrome": "饮食积滞证",
+    "treatments": [
+      "消食导滞",
+      "行气消痞"
+    ],
+    "source": "PIMAN2023",
+    "page": "365",
+    "section": "4.2.5",
+    "quote": "消食导滞，行气消痞",
+    "scope": "痞满，饮食积滞证",
+    "westernCodes": [],
+    "tcmDiagnoses": [
+      "痞满"
+    ],
+    "condition": ""
+  },
+  {
+    "id": "ST-PM-06",
+    "syndrome": "寒热错杂证",
+    "treatments": [
+      "辛开苦降",
+      "和中消痞"
+    ],
+    "source": "PIMAN2023",
+    "page": "366",
+    "section": "4.2.6",
+    "quote": "辛开苦降，和中消痞",
+    "scope": "痞满，寒热错杂证",
+    "westernCodes": [],
+    "tcmDiagnoses": [
+      "痞满"
+    ],
+    "condition": ""
+  }
+]

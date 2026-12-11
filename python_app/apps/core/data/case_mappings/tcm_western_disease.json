@@ -1,0 +1,174 @@
+[
+  {
+    "id": "DW-PF-01",
+    "tcmDiagnosis": "肺痿",
+    "westernDiagnosis": "肺纤维化",
+    "westernCodes": [
+      "pf",
+      "secondary",
+      "fibrotic_ild"
+    ],
+    "source": "PF2024",
+    "page": "246",
+    "section": "引言",
+    "quote": "肺纤维化属中医学“肺痿”“肺痹”范畴",
+    "scope": "有肺纤维化诊断的病例可落入该范畴，未分辨证阶段；保留两侧原病名。",
+    "relationType": "literature_scope"
+  },
+  {
+    "id": "DW-PF-02",
+    "tcmDiagnosis": "肺痹",
+    "westernDiagnosis": "肺纤维化",
+    "westernCodes": [
+      "pf",
+      "secondary",
+      "fibrotic_ild"
+    ],
+    "source": "PF2024",
+    "page": "246",
+    "section": "引言",
+    "quote": "肺纤维化属中医学“肺痿”“肺痹”范畴",
+    "scope": "包括文中所述部分伴雷诺现象或关节表现的 CTD 相关肺纤维化；以同诊明确记录两侧为前提。",
+    "relationType": "literature_scope"
+  },
+  {
+    "id": "DW-IPF-01",
+    "tcmDiagnosis": "肺痿",
+    "westernDiagnosis": "特发性肺纤维化",
+    "westernCodes": [
+      "ipf"
+    ],
+    "source": "CACM2019",
+    "page": "1653",
+    "section": "引言",
+    "quote": "IPF多属中医学“肺痿”等疾病范畴",
+    "scope": "西医明确记录特发性肺纤维化；“多属”不作双向等义。",
+    "relationType": "literature_scope"
+  },
+  {
+    "id": "DW-IPF-02",
+    "tcmDiagnosis": "肺痹",
+    "westernDiagnosis": "特发性肺纤维化",
+    "westernCodes": [
+      "ipf"
+    ],
+    "source": "ZHU2024",
+    "page": "963",
+    "section": "引言",
+    "quote": "IPF可归属于“肺痿”“肺痹”范畴",
+    "scope": "本文为气阴两虚型 IPF 的临床研究；病名范畴可辅助标注，不替代 IPF 诊断。",
+    "relationType": "literature_scope"
+  },
+  {
+    "id": "DW-ILD-01",
+    "tcmDiagnosis": "肺痹",
+    "westernDiagnosis": "间质性肺疾病",
+    "westernCodes": [
+      "ild"
+    ],
+    "source": "FENG2025",
+    "page": "89",
+    "section": "1 虚实分期论治",
+    "quote": "疾病初期以实为主，可参照肺痹论治",
+    "scope": "该作者框架下偏早期、邪实；前提是同诊同时登记肺痹与间质性肺疾病。",
+    "relationType": "literature_scope"
+  },
+  {
+    "id": "DW-ILD-02",
+    "tcmDiagnosis": "肺痿",
+    "westernDiagnosis": "间质性肺疾病",
+    "westernCodes": [
+      "ild"
+    ],
+    "source": "FENG2025",
+    "page": "89",
+    "section": "1 虚实分期论治",
+    "quote": "中晚期以虚为主，可参照肺痿论治",
+    "scope": "该作者框架下偏中后期、正虚；不由病名边自动判病期或判是否纤维化。",
+    "relationType": "literature_scope"
+  },
+  {
+    "id": "DW-COPD-01",
+    "tcmDiagnosis": "肺胀",
+    "westernDiagnosis": "慢性阻塞性肺疾病",
+    "westernCodes": [
+      "copd"
+    ],
+    "source": "COPD2023",
+    "page": "§4.1.4（电子正文）",
+    "section": "4.1.4 中医药治疗",
+    "quote": "慢阻肺属于中医肺胀范畴",
+    "scope": "同诊明确记录肺胀和慢性阻塞性肺疾病；两侧各保留。",
+    "relationType": "literature_scope"
+  },
+  {
+    "id": "DW-AST-01",
+    "tcmDiagnosis": "哮病",
+    "westernDiagnosis": "支气管哮喘",
+    "westernCodes": [
+      "asthma"
+    ],
+    "source": "ASTHMA2017",
+    "page": "1",
+    "section": "标题及一（一）",
+    "quote": "哮病（支气管哮喘）中医诊疗方案",
+    "scope": "同诊记录两种诊断；不能从哮病单独推断支气管哮喘。",
+    "relationType": "literature_scope"
+  },
+  {
+    "id": "DW-CAG-01",
+    "tcmDiagnosis": "痞满",
+    "westernDiagnosis": "慢性萎缩性胃炎",
+    "westernCodes": [
+      "cag"
+    ],
+    "source": "CAG2024EXP",
+    "page": "251–252",
+    "section": "1 CAG 的病机及治则",
+    "quote": "据其临床表现可将其归属于“痞满”“胃脘痛”……等范畴",
+    "scope": "慢性萎缩性胃炎并记录痞满。原文以相应临床表现限定。",
+    "relationType": "literature_scope"
+  },
+  {
+    "id": "DW-CAG-02",
+    "tcmDiagnosis": "胃脘痛",
+    "westernDiagnosis": "慢性萎缩性胃炎",
+    "westernCodes": [
+      "cag"
+    ],
+    "source": "CAG2024EXP",
+    "page": "251–252",
+    "section": "1 CAG 的病机及治则",
+    "quote": "据其临床表现可将其归属于“痞满”“胃脘痛”……等范畴",
+    "scope": "慢性萎缩性胃炎并记录胃脘痛。原文以相应临床表现限定。",
+    "relationType": "literature_scope"
+  },
+  {
+    "id": "DW-STROKE-01",
+    "tcmDiagnosis": "中风病",
+    "westernDiagnosis": "脑梗死",
+    "westernCodes": [
+      "ischemic_stroke"
+    ],
+    "source": "ISCH2025",
+    "page": "§4.1–4.2（电子正文）",
+    "section": "诊断标准",
+    "quote": "缺血性脑血管病，中医病名为中风病",
+    "scope": "两侧明确记录时使用。该文同时区分脑梗死与短暂性脑缺血发作。",
+    "relationType": "literature_scope"
+  },
+  {
+    "id": "DW-GAS-01",
+    "tcmDiagnosis": "胃脘痛",
+    "westernDiagnosis": "胃炎",
+    "westernCodes": [
+      "gastritis"
+    ],
+    "source": "CAG2017",
+    "page": "摘要",
+    "section": "适用范围",
+    "quote": "急慢性胃炎……见有胃脘部位疼痛者，可参照本共识意见进行辨证论治",
+    "scope": "胃炎并记录胃脘痛。适用范围为共识所说的胃脘部疼痛者。",
+    "relationType": "literature_scope"
+  }
+]

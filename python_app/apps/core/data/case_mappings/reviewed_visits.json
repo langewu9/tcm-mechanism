@@ -1,0 +1,35 @@
+[
+  {
+    "sourceRecordId": "fibrosis:bb85a2634ddd:0834",
+    "ordinal": 1,
+    "source": "FENG2025",
+    "page": "91",
+    "section": "3 验案举隅",
+    "pairs": [
+      {
+        "syndrome": "风邪犯肺",
+        "treatment": "疏风宣肺",
+        "status": "confirmed",
+        "field": "按语点评",
+        "anchors": [
+          "辨证为风邪犯肺、肝郁血瘀",
+          "等疏风宣肺"
+        ],
+        "quote": "辨证为风邪犯肺、肝郁血瘀……等疏风宣肺",
+        "reason": "同一段按语分别解释了疏风宣肺与疏肝解郁兼活血，支持风邪犯肺对应疏风宣肺。"
+      },
+      {
+        "syndrome": "肝郁血瘀证",
+        "treatment": "活血通络",
+        "status": "priority_review",
+        "field": "按语点评",
+        "anchors": [
+          "辨证为风邪犯肺、肝郁血瘀",
+          "等疏肝解郁兼活血"
+        ],
+        "quote": "疏肝解郁兼活血",
+        "reason": "按语支持疏肝解郁兼活血，但没有把完整的活血通络单独归到肝郁血瘀证。"
+      }
+    ]
+  }
+]

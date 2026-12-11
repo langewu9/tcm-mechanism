@@ -1,0 +1,128 @@
+{
+  "PF2024": {
+    "kind": "scheme",
+    "title": "肺纤维化的中医诊疗方案",
+    "citation": "赵世同等. 北京中医药, 2024, 43(3):246–249. DOI 10.16025/j.1674-1307.2024.03.004",
+    "url": "https://www.bjtcm.net/zh/article/doi/10.16025/j.1674-1307.2024.03.004/",
+    "note": "诊疗方案依团队经验及既有标准制定，原文载有证型、治法及部分条件性加减。"
+  },
+  "WFCMS2023D": {
+    "kind": "draft",
+    "title": "国际中医临床实践指南：特发性肺纤维化（征求意见稿）",
+    "citation": "世界中医药学会联合会, 2023 年公开征求意见稿",
+    "url": "https://wfcms.org/public/filespath/files/573586061d3f48418c54cf28820be8bf.pdf",
+    "note": "本次核到的版本为征求意见稿。单列，不计入正式指南覆盖，也不用于确认个案。"
+  },
+  "CACM2019": {
+    "kind": "standard",
+    "title": "特发性肺纤维化中医证候诊断标准（2019版）",
+    "citation": "中华中医药学会 T/CACM 1330-2019. 中医杂志, 2020, 61(18):1653–1656. DOI 10.13288/j.11-2166/r.2020.18.021",
+    "url": "https://hxxtzx.hactcm.edu.cn/__local/6/3D/A9/995CE68EE5A5F1A25D00AFCAB71_5D32F7DD_1576CB.pdf",
+    "note": "1654–1655 页描述三类主证和两类兼证，诊断标准未提出治法。链接为发布与全文汇编。"
+  },
+  "FENG2025": {
+    "kind": "clinical_experience",
+    "title": "张洪春从“肺郁络实，肺虚络痿”辨治间质性肺病",
+    "citation": "冯沁祺等. 现代中医临床, 2025, 32(2):88–92. DOI 10.3969/j.issn.2095-6606.2025.02.019",
+    "url": "https://xblc.bucm.edu.cn/zh/article/doi/10.3969/j.issn.2095-6606.2025.02.019/",
+    "note": "作者辨治框架和刊载医案。第 91 页医案也是 0292 第 1 诊的独立同案证据。"
+  },
+  "ZHU2024": {
+    "kind": "trial",
+    "title": "麦味养肺汤治疗气阴两虚型特发性肺纤维化的临床疗效",
+    "citation": "朱栋伟等. 南京中医药大学学报, 2024, 40(9):962–969. DOI 10.14148/j.issn.1672-0482.2024.0962",
+    "url": "https://xb.njucm.edu.cn/article/doi/10.14148/j.issn.1672-0482.2024.0962",
+    "note": "第 963 页记载的是该研究的治疗思路，适用范围保持为入选的气阴两虚型 IPF。"
+  },
+  "ATS2022": {
+    "kind": "guideline",
+    "title": "Idiopathic Pulmonary Fibrosis (an Update) and Progressive Pulmonary Fibrosis in Adults",
+    "citation": "Raghu et al. Am J Respir Crit Care Med, 2022, 205(9):e18–e47. DOI 10.1164/rccm.202202-0399ST",
+    "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9851481/",
+    "note": "国际联合指南。e35 定义 PPF 适用于 IPF 以外的纤维化性 ILD，需排除其他解释及满足进展标准。"
+  },
+  "IPF2016": {
+    "kind": "consensus",
+    "title": "特发性肺纤维化诊断和治疗中国专家共识",
+    "citation": "中华医学会呼吸病学分会间质性肺疾病学组. 中华结核和呼吸杂志, 2016, 39(6):427–432. DOI 10.3760/cma.j.issn.1001-0939.2016.06.005",
+    "url": "https://seleguide.yiigle.com/uploads/guide_html/%E7%89%B9%E5%8F%91%E6%80%A7%E8%82%BA%E7%BA%A4%E7%BB%B4%E5%8C%96%E8%AF%8A%E6%96%AD%E5%92%8C%E6%B2%BB%E7%96%97%E4%B8%AD%E5%9B%BD%E4%B8%93%E5%AE%B6%E5%85%B1%E8%AF%86.html",
+    "note": "已知病因 ILD 与 IPF 的鉴别，用于解释分层的边界。"
+  },
+  "DB22H": {
+    "kind": "withdrawn",
+    "title": "间质性肺疾病中医诊疗技术规范",
+    "citation": "吉林省地方标准 DB22/T 3025—2019, 2026-09-02 废止",
+    "url": "https://std.samr.gov.cn/db/search/stdDBDetailed?id=94D9016A0B7F1A62E05397BE0A0A2E00",
+    "note": "历史文本第 1 页使用肺痹范畴，已废止，未用作运行时规则证据。"
+  },
+  "TEXTBOOK14": {
+    "kind": "electronic_chapter",
+    "title": "中医内科学（十四五教材）",
+    "citation": "吴勉华、石岩主编. 中国中医药出版社. 已核到授权数字版的咳嗽章节",
+    "url": "https://s.zhangyue.com/read?anchorId=&appId=79fc51a1&bid=12853264&cid=24&rentId=101193",
+    "note": "该节讨论咳嗽的肺阴亏虚，不能外推为肺纤维化证治。未核到肺痿章节印刷页码，暂未据此入表。"
+  },
+  "COPD2023": {
+    "kind": "consensus",
+    "title": "慢性阻塞性肺疾病中西医结合管理专家共识（2023版）",
+    "citation": "慢性阻塞性肺疾病中西医结合管理专家共识写作组. 中国全科医学, 2023, 26(35):4359–4371. DOI 10.12114/j.issn.1007-9572.2023.0348",
+    "url": "https://www.chinagp.net/CN/rich_html/10.12114/j.issn.1007-9572.2023.0348",
+    "note": "肺胀范畴有原文表述；不据此将其他慢性气道病诊断为慢阻肺。"
+  },
+  "ASTHMA2017": {
+    "kind": "scheme",
+    "title": "哮病（支气管哮喘）中医诊疗方案（2017年版）",
+    "citation": "2017 年版，黔东南州医疗保障局发布的诊疗方案 PDF",
+    "url": "https://ylbzj.qdn.gov.cn/lclj/zyl/2017b/202207/P020220722355738124368.pdf",
+    "note": "标题使用两个体系的病名，证治部分对发作期、持续期、缓解期分别列出。"
+  },
+  "PIMAN2023": {
+    "kind": "consensus",
+    "title": "痞满中医诊疗专家共识（2023）",
+    "citation": "中华中医药学会脾胃病分会. 中国中西医结合消化杂志, 2024, 32(5):363–369. DOI 10.3969/j.issn.1671-038X.2024.05.01",
+    "url": "https://zxyxhen.whuhzzs.com/data/article/zxyxh/preview/pdf/zgzxyjhxhzz-32-5-363.pdf",
+    "note": "治法的适用范围为原文规定的痞满证型，不外推到所有胃炎。"
+  },
+  "LI2010": {
+    "kind": "clinical_study",
+    "title": "益气活血通络法对特发性肺纤维化患者生存质量的影响",
+    "citation": "李辉等. 北京中医药大学学报, 2010, 33(3):214–216.",
+    "url": "https://xb.bucm.edu.cn/cn/issue/2010/3",
+    "note": "原刊摘要明确证型和干预法。研究为自身前后对照，适用范围限原研究条件。"
+  },
+  "CAG2025": {
+    "kind": "consensus",
+    "title": "慢性萎缩性胃炎中西医结合诊疗专家共识（2025年）",
+    "citation": "中国中西医结合学会消化系统疾病专业委员会. 中国中西医结合消化杂志, 2025, 33(3):230起. DOI 10.3969/j.issn.1671-038X.2025.03.04",
+    "url": "https://zxyxh.whuhzzs.com/data/article/zxyxh/preview/pdf/zgzxyjhxhzz-33-3-230.pdf",
+    "note": "第7.2节按慢性萎缩性胃炎的中医证型列治则。"
+  },
+  "CAG2024EXP": {
+    "kind": "clinical_experience",
+    "title": "王小奇论治慢性萎缩性胃炎的用药规律浅析",
+    "citation": "华鑫等. 中国中西医结合消化杂志, 2024, 32(3):251–254. DOI 10.3969/j.issn.1671-038X.2024.03.13",
+    "url": "https://zxyxh.whuhzzs.com/data/article/zxyxh/preview/pdf/zgzxyjhxhzz-32-3-251.pdf",
+    "note": "按有相应临床表现归入痞满、胃脘痛等范畴。"
+  },
+  "WEITONG2024": {
+    "kind": "consensus",
+    "title": "胃痛中医诊疗专家共识（2024）",
+    "citation": "中华中医药学会脾胃病分会. 中医杂志, 2024, 65(24):2598–2604. DOI 10.13288/j.11-2166/r.2024.24.015",
+    "url": "https://zzyz.cbpt.cnki.net/portal/journal/portal/client/paper/b4fa91aed78c2b099a669361001110e3",
+    "note": "2598 页载明胃痛又称胃脘痛。仅用于查找同一体系病名的写法。"
+  },
+  "ISCH2025": {
+    "kind": "consensus",
+    "title": "疏血通注射液治疗缺血性脑血管病临床应用专家共识",
+    "citation": "中华中医药学刊, 2025, 43(5):251–258.",
+    "url": "https://castjournals.cast.org.cn/joweb/zhzyyxk/CN/1322924629567865847",
+    "note": "§4.1 和 §4.2 记载缺血性脑血管病与中风病的对应，以及脑梗死的范围。"
+  },
+  "CAG2017": {
+    "kind": "consensus",
+    "title": "胃痛中医诊疗专家共识意见",
+    "citation": "中华中医药学会脾胃病分会. 中医杂志，期刊原刊条目（摘要）。",
+    "url": "https://zzyz.cbpt.cnki.net/portal/journal/portal/client/paper/34bd918b3972bdcea5aaa33bfaf93d0a",
+    "note": "期刊原文摘要载明，胃脘部位疼痛的胃炎可参照胃痛辨证论治。"
+  }
+}
