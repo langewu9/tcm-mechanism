@@ -17,6 +17,7 @@ from apps.case_rag.services import CORPUS_SLUG, active_release
 from apps.core.models import EvidenceRelation, KnowledgeEntity, MedicalCase
 from apps.core.services.case_analysis_figures import DOSE, formula_names, prescription_herbs
 from apps.core.services.case_knowledge_graph import MAX_GRAPH_VISITS, build_case_knowledge_graph
+from apps.core.services.case_relation_mappings import CASE_EVIDENCE_FIELDS
 from apps.core.services.case_research_charts import clinical_patterns, herb_pairs_grid
 from apps.core.services.network_pharmacology import FORMULA_HERB_TYPES
 
@@ -465,6 +466,25 @@ def legacy_reference_visit_origins(source, nodes):
         return {}
 
 
+def case_mapping_fields(structured_data, source_record_id=""):
+    """Extract the mapping inputs exactly as the graph and corpus audit receive them."""
+    data = structured_data if isinstance(structured_data, dict) else {}
+    return {
+        "source_record_id": source_record_id,
+        "ordinal": _visit_ordinal(data.get("诊次")),
+        "mapping_evidence": {
+            field: data[field] for field in (*CASE_EVIDENCE_FIELDS, "西医诊断依据")
+            if isinstance(data.get(field), str)
+        },
+        "western_diagnosis_raw": [data[key] for key in FIELD_CONFIG["western_diagnosis"]["keys"] if key in data],
+        "tcm_diagnosis_raw": [data[key] for key in FIELD_CONFIG["diagnosis"]["keys"] if key in data],
+        "western_diagnosis": case_field_values(data, "western_diagnosis"),
+        "tcm_diagnosis": case_field_values(data, "diagnosis"),
+        "syndrome": case_field_values(data, "syndrome"),
+        "treatment": case_field_values(data, "treatment"),
+    }
+
+
 def _graph_records(rows: list[tuple], *, source: str, workbook_name: str = "") -> list[dict]:
     records = []
     for index, row in enumerate(rows, start=1):
@@ -478,7 +498,6 @@ def _graph_records(rows: list[tuple], *, source: str, workbook_name: str = "") -
         group = data.get("病例组（去标识）")
         explicit_group = isinstance(group, str) and bool(group.strip())
         group_key = group.strip() if explicit_group else f"record:{index}"
-        ordinal = _visit_ordinal(data.get("诊次"))
         provenance = {}
         if source == "reference" and len(row) > 4:
             document_id, workbook = row[3:5]
@@ -515,16 +534,12 @@ def _graph_records(rows: list[tuple], *, source: str, workbook_name: str = "") -
         records.append({
             "case_group": group_key,
             "explicit_group": explicit_group,
-            "ordinal": ordinal,
+            **case_mapping_fields(data, source_record_id),
             "provenance": provenance,
             "source_row": source_row,
             "source_sheet": source_sheet or "医案库",
             "sex": sex,
             "age": _age_band(data.get("年龄")),
-            "western_diagnosis": case_field_values(data, "western_diagnosis"),
-            "tcm_diagnosis": case_field_values(data, "diagnosis"),
-            "syndrome": case_field_values(data, "syndrome"),
-            "treatment": case_field_values(data, "treatment"),
             "tongue": case_field_values(data, "tongue"),
             "pulse": case_field_values(data, "pulse"),
             "formulas": formulas,
@@ -719,7 +734,7 @@ def _knowledge_graph(*, user, source: str, category: str = "") -> tuple[dict, di
         "field": {"key": "relations", "label": "病、证、症、治、方、药"},
         "recordCount": total_count,
         "summary": f"{metadata['label']} · {metadata.get('version') or '当前数据'} · {total_count:,} 条诊次记录",
-        "method": "关系网络按所选医案生成。虚线表示同诊登记，实线可追溯到明确的处方组成、辨证依据或加药记载。点击连线可查看来源诊次。",
+        "method": "点击连线可查看诊次及证据。证型与治法的连线以本诊原文为依据。病名范畴对应标注文献出处，保留两个体系的原始病名。",
     })
     return graph, metadata, total_count
 

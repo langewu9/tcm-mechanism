@@ -28,6 +28,7 @@ const relationColors: Record<string, string> = {
   basis: "#8d5b44",
   syndrome_manifestation: "#b35b45",
   treatment: "#2b755a",
+  disease_correspondence: "#47668c",
   choice: "#9b6037",
   base: "#a54137",
   formula_mention: "#b66b37",
@@ -198,6 +199,9 @@ export function CaseClinicalNetwork({
   const matches = pinnedEntity ? [pinnedEntity, ...entitySearchResults] : entitySearchResults;
   const root = matches.find(node => node.id === entity)?.id ?? matches[0]?.id ?? "";
   const currentVisit = visitIndex.some(node => node.id === visit) ? visit : visitIndex[0]?.id ?? "";
+  const visitDetails = nodes.get(currentVisit);
+  const mappingReview = visitDetails?.syndromeTreatmentReview ?? [];
+  const researchDisease = visitDetails?.researchDisease;
   // Keep the latest callback in a ref so a parent re-render does not trigger another load.
   const scopeChange = useRef(onScopeChange);
   useEffect(() => { scopeChange.current = onScopeChange; });
@@ -387,10 +391,29 @@ export function CaseClinicalNetwork({
       </select></label>
     </div>
 
-    {mode === "visit" && currentVisit && <div className="case-clinical-current-visit">
-      <p className="section-help"><strong>当前诊次</strong> · {visitTitle(currentVisit)}</p>
-      {visitOrigin(currentVisit)}
-    </div>}
+    {!graph.mappingVersion && <p className="section-help">此图谱生成于映射更新前。重新生成图谱可应用本诊证据和科研分层规则。</p>}
+    {mode === "visit" && currentVisit && <>
+      <div className="case-clinical-current-visit">
+        <p className="section-help"><strong>当前诊次</strong> · {visitTitle(currentVisit)}</p>
+        {visitOrigin(currentVisit)}
+      </div>
+      {researchDisease && <p className="section-help" title={researchDisease.reason ?? researchDisease.basis}>
+        <strong>科研分层</strong> · {researchDisease.label}
+      </p>}
+      {mappingReview.length > 0 && <details className="case-clinical-details" key={currentVisit}>
+        <summary>证治待审核（{mappingReview.length} 组）</summary>
+        <ul>{[...mappingReview].sort((a, b) => Number(b.status === "priority_review") - Number(a.status === "priority_review"))
+          .map(pair => <li key={JSON.stringify([pair.syndrome, pair.treatment])}>
+            <strong>{pair.syndrome} / {pair.treatment}</strong>
+            {pair.status === "priority_review" && " · 重点待审核"}
+            {pair.reason ? " · " + pair.reason : pair.mappingIds.length
+              ? " · 有文献候选，待对照本诊原文" : " · 待对照本诊原文"}
+            {pair.evidence?.literature && <> · <a href={pair.evidence.literature.url} target="_blank" rel="noreferrer">
+              {pair.evidence.literature.title} · {pair.evidence.literature.page} 页
+            </a></>}
+          </li>)}</ul>
+      </details>}
+    </>}
     {filteredGroups.length > 0 ? <>
       <div className="case-clinical-bar">
         <div className="case-clinical-legend" aria-label="实体与关系类别">
@@ -476,7 +499,18 @@ export function CaseClinicalNetwork({
       <div className="case-clinical-details" aria-live="polite">
         {activeEdge ? <>
           <strong>{nodeTitle(activeEdge.source)} → {activeEdge.label} → {nodeTitle(activeEdge.target)}</strong>
-          <p>{activeEdge.type === "formula_composition" ? "方剂目录记载" : activeEdge.explicit ? "原文明确记载" : "由结构化字段推导的同诊关系"} · {activeSourceRows.length} 个来源诊次</p>
+          <p>{activeEdge.type === "disease_correspondence" ? "文献范畴对应 · 本诊记录两侧病名"
+            : activeEdge.type === "formula_composition" ? "方剂目录记载"
+            : activeEdge.type === "treatment" && activeEdge.explicit ? "经本诊原文核对"
+            : activeEdge.explicit ? "原文明确记载" : "由结构化字段推导的同诊关系"} · {activeSourceRows.length} 个来源诊次</p>
+          {activeEdge.type === "disease_correspondence" && activeEdge.properties.scope &&
+            <p>适用范围 · {activeEdge.properties.scope}</p>}
+          {Array.from(new Map(activeEdge.rows.flatMap(row => row.evidence.flatMap(item => {
+            const source = item.literature;
+            return source ? [[JSON.stringify([source.id, source.page, source.section]), source] as const] : [];
+          }))).entries()).map(([key, source]) => <p key={key}>
+            <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a> · {source.page} · {source.section}
+          </p>)}
           {activeEdge.type === "addition_basis" && typeof activeEdge.properties.prescriptionId === "string" &&
             <p>对应处方 · {nodeTitle(activeEdge.properties.prescriptionId)}</p>}
           <details open><summary>来源病例与诊次</summary><ul>{activeSourceRows.slice(0, 30).map(([visitId, rows]) => <li key={visitId}>

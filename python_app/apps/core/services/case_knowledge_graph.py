@@ -8,6 +8,7 @@ import unicodedata
 from collections import defaultdict
 
 from .case_analysis_figures import DOSE, NAME
+from .case_relation_mappings import literature_evidence, mapping_knowledge, visit_relationship_mappings
 
 
 MAX_GRAPH_VISITS = 1_000
@@ -50,6 +51,7 @@ CLINICAL_RELATIONS = {
     "basis": "辨证依据",
     "syndrome_manifestation": "临床表虚",
     "treatment": "对应治法",
+    "disease_correspondence": "病名范畴对应",
     "choice": "选用方剂",
     "base": "基于方剂",
     "formula_mention": "处方提及方剂",
@@ -124,8 +126,8 @@ def _herb_dose_details(text: str | None, recognized: list[str]) -> dict[str, dic
 def build_case_knowledge_graph(records: list[dict], sheet_name: str, *, formula_members=None) -> dict:
     """Return only structured entities, relationships and row-level provenance.
 
-    Original workbook identifiers, names, addresses, occupations and narrative
-    fields are used neither as labels nor as stored evidence.
+    Narrative fields may supply a short verified relation excerpt. Source
+    narratives and personal details are excluded from the graph.
     """
     nodes: dict[str, dict] = {}
     edges: list[dict] = []
@@ -222,6 +224,11 @@ def build_case_knowledge_graph(records: list[dict], sheet_name: str, *, formula_
                                  {"诊次序号": record["ordinal"], "来源行": row_number, **provenance},
                                  _evidence(record_sheet, row_number, "诊次"), visit_id)
         add_edge(case_node, visit_node, "has_visit", evidence=_evidence(record_sheet, row_number, "诊次"))
+        mappings = visit_relationship_mappings(record)
+        if mappings["review"]:
+            nodes[visit_node]["syndromeTreatmentReview"] = mappings["review"]
+        if mappings["researchDisease"]:
+            nodes[visit_node]["researchDisease"] = mappings["researchDisease"]
 
         for kind, label, relation, field in concepts:
             entity_id = ensure_term(kind, label, evidence=_evidence(record_sheet, row_number, field, label))
@@ -261,13 +268,14 @@ def build_case_knowledge_graph(records: list[dict], sheet_name: str, *, formula_
         remaining = MAX_GRAPH_EDGES - len(clinical_edges)
         if remaining:
             clinical_edges.extend(_clinical_relations(record, visit_id, concepts, doses, standard_members,
-                                                       record_sheet, row_number, remaining))
+                                                       record_sheet, row_number, remaining, mappings))
 
         included.append(record)
         included_case_ids.add(group_key)
 
     return {
         "schemaVersion": "case-knowledge-graph-v1",
+        "mappingVersion": mapping_knowledge()["version"],
         "scope": "all_visits",
         "scopeLabel": "当前数据范围内诊次",
         "sourceSheet": sheet_name,
@@ -285,7 +293,7 @@ def build_case_knowledge_graph(records: list[dict], sheet_name: str, *, formula_
     }
 
 
-def _clinical_relations(record, visit_id, concepts, doses, standard_members, sheet, row, limit):
+def _clinical_relations(record, visit_id, concepts, doses, standard_members, sheet, row, limit, mappings):
     terms = defaultdict(list)
     for kind, label, _, field in concepts:
         terms[kind].append((_term_id(kind, label), _evidence(sheet, row, field, label)))
@@ -312,7 +320,6 @@ def _clinical_relations(record, visit_id, concepts, doses, standard_members, she
         ("disease", "syndrome", "differentiation"),
         ("disease", "finding", "manifestation"),
         ("syndrome", "finding", "syndrome_manifestation"),
-        ("syndrome", "treatment", "treatment"),
         ("treatment", "formula", "choice"),
     ):
         for source, source_value in terms[left]:
@@ -350,4 +357,23 @@ def _clinical_relations(record, visit_id, concepts, doses, standard_members, she
             for finding, evidence in addition_bases.get(herb, {}).items():
                 add(_term_id("symptom", finding), herb_id, "addition_basis", [_evidence(sheet, row, *evidence)],
                     explicit=True, properties={"prescriptionId": prescription_id, "additionEdgeId": addition_id})
+    for pair in mappings["confirmed"]:
+        syndrome = pair["syndrome"]
+        treatment = pair["treatment"]
+        evidence = {**_evidence(sheet, row, pair["evidence"]["field"]), **pair["evidence"]}
+        add(_term_id("syndrome", syndrome), _term_id("treatment", treatment), "treatment",
+            [_evidence(sheet, row, "证型", syndrome), _evidence(sheet, row, "治法治则", treatment), evidence],
+            explicit=True)
+
+    knowledge = mapping_knowledge()
+    for pair in mappings["diseasePairs"]:
+        tcm = pair["tcm"]
+        western = pair["western"]
+        rules = pair["rules"]
+        evidence = [_evidence(sheet, row, "中医病名", tcm), _evidence(sheet, row, "西医病名", western)]
+        evidence.extend(literature_evidence(rule, knowledge) for rule in rules)
+        add(_term_id("tcm_diagnosis", tcm), _term_id("western_diagnosis", western), "disease_correspondence",
+            evidence, properties={"relationBasis": "literature_scope",
+                                  "mappingIds": ", ".join(rule["id"] for rule in rules),
+                                  "scope": " / ".join(rule["scope"] for rule in rules)})
     return relations

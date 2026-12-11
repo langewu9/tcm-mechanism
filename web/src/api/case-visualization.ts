@@ -15,7 +15,31 @@ export type CaseVisualizationMetadata = {
   fields: CaseVisualizationField[];
   categories: Array<{ key: string; label: string; count: number }>;
 };
-export type CaseGraphEvidence = { sheet?: string; row?: number; field: string; value?: string; sourceRecordId?: string };
+export type CaseGraphEvidence = {
+  sheet?: string;
+  row?: number;
+  field: string;
+  value?: string;
+  sourceRecordId?: string;
+  literature?: { id: string; title: string; url: string; page: string; section: string };
+};
+export type SyndromeTreatmentReview = {
+  syndrome: string;
+  treatment: string;
+  status: "pending" | "priority_review";
+  mappingIds: string[];
+  reason?: string;
+  evidence?: CaseGraphEvidence;
+};
+export type ResearchDisease = {
+  code: string;
+  label: string;
+  included: boolean;
+  group?: string;
+  reason?: string;
+  basis?: string;
+  ppfRecorded?: boolean;
+};
 export type CaseGraphNode = {
   id: string;
   type: string;
@@ -23,6 +47,8 @@ export type CaseGraphNode = {
   label: string;
   properties: Record<string, string | number>;
   evidence: CaseGraphEvidence[];
+  syndromeTreatmentReview?: SyndromeTreatmentReview[];
+  researchDisease?: ResearchDisease;
 };
 export type CaseGraphEdge = {
   id: string;
@@ -37,6 +63,7 @@ export type ClinicalGraphEdge = CaseGraphEdge & { visitId: string; explicit: boo
 export type CaseKnowledgeGraph = {
   taskId?: number;
   schemaVersion: string;
+  mappingVersion?: string;
   scope: string;
   scopeLabel: string;
   sourceSheet: string;
