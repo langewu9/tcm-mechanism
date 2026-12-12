@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { BarChart3, BookOpen, Download, GitFork, Network, Pill, Workflow } from "lucide-react";
+import { BarChart3, BookOpen, ChevronDown, Download, GitFork, Network, Pill, Workflow } from "lucide-react";
 import { ApiError } from "../api/client";
 import {
   createCaseVisualization, exportCaseGraph, getAllCaseGraphPages, getCaseVisualizationHistory, getCaseVisualizationMetadata,
@@ -83,7 +83,7 @@ const methodGuides: Record<Analysis, { title: string; introduction: string; prin
 };
 
 function Metric({ label, value }: { label: string; value: string | number }) {
-  return <div className="rounded-lg border border-ink/10 bg-white/65 p-4">
+  return <div className="case-visualization-metric rounded-lg border border-ink/10 bg-white/65 p-4">
     <p className="text-sm font-semibold text-ink/60">{label}</p><strong className="mt-1 block text-2xl tabular-nums text-ink">{value}</strong>
   </div>;
 }
@@ -301,10 +301,13 @@ export function CaseVisualizationWorkspace() {
   const [visitScope, setVisitScope] = useState<"all" | "first">("all");
   const [analysis, setAnalysis] = useState<Analysis>("frequency");
   const [task, setTask] = useState<AnalysisTask | null>(null);
+  const [editing, setEditing] = useState(false);
+  const configToggle = useRef<HTMLButtonElement>(null);
   const [history, setHistory] = useState<AnalysisTaskSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const compact = Boolean(task && !editing && !error);
   const availableFields = (metadata?.fields ?? []).filter((item: CaseVisualizationField) => item.validRecordCount > 0);
   const current = modules.find(item => item.key === analysis) ?? modules[0];
   const Icon = current.icon;
@@ -331,6 +334,14 @@ export function CaseVisualizationWorkspace() {
     getCaseVisualizationHistory().then(page => { if (active) setHistory(page.results); }).catch(() => undefined);
     return () => { active = false; };
   }, [task?.id]);
+
+  useEffect(() => {
+    // The desktop form folds after a successful run or when a saved result opens.
+    const toggle = configToggle.current;
+    if (!task || !toggle?.offsetHeight) return;
+    toggle.focus({ preventScroll: true });
+    toggle.scrollIntoView({ block: "nearest" });
+  }, [task]);
 
   function changeAnalysis(next: Analysis) {
     setAnalysis(next);
@@ -365,6 +376,7 @@ export function CaseVisualizationWorkspace() {
         min_lift: Number(form.get("lift") ?? 1),
         cluster_count: Number(form.get("clusters") ?? 3),
       });
+      setEditing(false);
       setTask(saved);
     } catch (cause) { setError(errorText(cause)); }
     finally { setSubmitting(false); }
@@ -383,6 +395,7 @@ export function CaseVisualizationWorkspace() {
       setCategory(asText(savedSource.category));
       const savedField = asRecord(result.field);
       if (asText(savedField.key)) setField(asText(savedField.key));
+      setEditing(false);
       setTask(saved);
     } catch (cause) { setError(errorText(cause)); }
   }
@@ -390,6 +403,14 @@ export function CaseVisualizationWorkspace() {
   const sourceLabel = metadata
     ? `${metadata.source.label}${metadata.source.version ? ` · ${metadata.source.version}` : ""}`
     : source === "reference" ? "参考医案库" : "个人医案";
+
+  const savedResult = asRecord(task?.result);
+  const savedSource = asRecord(savedResult.source);
+  const scopeSummary = [
+    asText(savedSource.label), asText(savedSource.version),
+    metadata?.categories.find(item => item.key === savedSource.category)?.label ?? asText(savedSource.category),
+    asText(asRecord(savedResult.visitScope).label), asText(asRecord(savedResult.field).label),
+  ].filter(Boolean).join(" · ");
 
   return <section className="case-visualization" aria-label="医案分析与图像生成">
     <header className="case-visualization-heading">
@@ -413,8 +434,19 @@ export function CaseVisualizationWorkspace() {
         })}
       </nav>
 
-      <div className="case-visualization-main panel">
-        <div className="case-visualization-intro"><div className="case-visualization-module-icon"><Icon size={22} /></div><div><h3 className="section-title-sm">{current.label}</h3><p>{current.summary}</p></div></div>
+      <div className="case-visualization-main panel" data-compact={compact}>
+        <div className="case-visualization-intro">
+          <div className="case-visualization-module-icon"><Icon size={22} /></div>
+          <div>
+            <h3 className="section-title-sm">{current.label}</h3>
+            <p>{current.summary}</p>
+            {task && <p className="case-visualization-scope">{scopeSummary || `任务 #${task.id}`}</p>}
+          </div>
+          {task && !error && <button type="button" ref={configToggle} className="btn btn-secondary case-visualization-toggle"
+            disabled={submitting} aria-expanded={!compact} onClick={() => setEditing(value => !value)}>
+            {compact ? "调整配置" : "收起配置"}<ChevronDown size={16} aria-hidden="true" />
+          </button>}
+        </div>
 
         <details className="case-visualization-method">
           <summary><span><strong>算法与用途</strong><span className="case-visualization-method-status">{guide.title}</span></span><span className="case-visualization-method-action">查看原理</span></summary>
@@ -478,14 +510,16 @@ export function CaseVisualizationWorkspace() {
           {task ? <CaseResultWorkspace key={task.id} task={task} /> : <div className="case-visualization-empty">
             <div className="case-visualization-empty-icon"><Icon size={27} /></div>
             <strong>{loading ? "正在读取数据范围" : "选择分析参数后开始"}</strong>
-            <p>{loading ? "字段覆盖和数据量读取完成后即可开始。" : "生成后将在此显示有效记录数、统计口径、表格和 R 图表。"}</p>
+            <p>{loading ? "字段覆盖和数据量读取完成后即可开始。" : analysis === "relations"
+              ? "生成后可按诊次或实体浏览图谱，点击关系核对来源。"
+              : "生成后将在此显示有效记录数、统计口径、表格和 R 图表。"}</p>
             <span>{current.summary}</span>
           </div>}
         </section>
 
         {history.length > 0 && <details className="case-visualization-history"><summary>历史分析（{history.length}）</summary>
           <div className="case-visualization-history-items">{history.map(item => <button key={item.id} type="button" className="btn btn-secondary" onClick={() => void openSaved(item)}>
-            #{item.id} · 医案可视化 · {new Date(item.created_at).toLocaleDateString("zh-CN")}
+            #{item.id} · {modules.find(module => module.key === item.display_parameters?.analysisKind)?.label ?? "医案可视化"} · {new Date(item.created_at).toLocaleDateString("zh-CN")}
           </button>)}</div>
         </details>}
       </div>
