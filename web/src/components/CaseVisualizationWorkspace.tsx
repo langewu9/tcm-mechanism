@@ -519,7 +519,7 @@ export function CaseVisualizationWorkspace() {
 
         {history.length > 0 && <details className="case-visualization-history"><summary>历史分析（{history.length}）</summary>
           <div className="case-visualization-history-items">{history.map(item => <button key={item.id} type="button" className="btn btn-secondary" onClick={() => void openSaved(item)}>
-            #{item.id} · {modules.find(module => module.key === item.display_parameters?.analysisKind)?.label ?? "医案可视化"} · {new Date(item.created_at).toLocaleDateString("zh-CN")}
+            #{item.id} · {item.display_parameters?.name?.trim() || "医案可视化"} · {new Date(item.created_at).toLocaleDateString("zh-CN")}
           </button>)}</div>
         </details>}
       </div>
