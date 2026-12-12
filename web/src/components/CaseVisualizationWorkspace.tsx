@@ -251,8 +251,8 @@ function CaseResultWorkspace({ task }: { task: AnalysisTask }) {
       key: "details",
       label: isGraph ? "实体关系网络" : "统计与明细",
       content: isGraph
-        ? <section className="panel space-y-4 p-5" aria-label="医案知识图谱结果">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+        ? <section className="case-graph-result panel space-y-4 p-5" aria-label="医案知识图谱结果">
+          <div className="case-graph-heading flex flex-wrap items-start justify-between gap-3">
             <div><h3 className="text-xl font-bold">医案知识图谱</h3>
               <p className="mt-1 text-sm leading-6 text-ink/65">{asText(result.summary)}</p></div>
             <span className="status-badge status-success">已保存 · #{task.id}</span>
@@ -263,7 +263,7 @@ function CaseResultWorkspace({ task }: { task: AnalysisTask }) {
             <Metric label="实体" value={number(result.entityCount)} />
             <Metric label="实体关联" value={number(result.relationshipCount)} />
           </div>
-          <div className="flex justify-end">
+          <div className="case-graph-download flex justify-end">
             <button className="btn btn-secondary" type="button" onClick={() => {
               void exportCaseGraph(task.id).then(blob => {
                 const url = URL.createObjectURL(blob);

@@ -255,6 +255,88 @@
 .case-clinical-links button { background: transparent; border: 0; color: #25465f; padding: 3px 0; cursor: pointer; text-align: left; }
 .case-clinical-links button:hover { text-decoration: underline; }
 .case-clinical-links summary { cursor: pointer; color: #25465f; }
+.case-clinical-legend > div { display: contents; }
+.case-clinical-evidence h4 { display: none; }
+
+@media (min-width: 1200px) {
+  /* A saved graph already has its own heading and task identifier. */
+  .case-visualization-result:has(.case-graph-result) { padding: 0; border: 0; }
+  .case-visualization-result:has(.case-graph-result) > .case-visualization-section-heading,
+  .case-visualization-result:has(.case-graph-result) > .subview-workspace > .subview-tabs:has(> :only-child) { display: none; }
+  .case-graph-result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px 18px;
+    padding: 16px 20px;
+  }
+  .case-graph-result > * { min-width: 0; grid-column: 1 / -1; }
+  .case-graph-result > :not([hidden]) ~ :not([hidden]) { margin-block: 0; }
+  .case-graph-result .case-graph-heading { grid-column: 1; align-items: center; }
+  .case-graph-heading > div { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; }
+  .case-graph-heading p { margin: 0; }
+  .case-graph-result .case-graph-download { grid-area: 1 / 2; align-self: center; }
+  .case-graph-download .btn { min-height: 40px; padding: 6px 12px; }
+  .case-graph-result > .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+  .case-clinical-network { grid-template-columns: minmax(0, 1fr) fit-content(38%); gap: 10px 16px; }
+  .case-clinical-network > * { grid-column: 1 / -1; min-width: 0; }
+  .case-clinical-controls { grid-template-columns: auto minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; }
+  .case-clinical-controls:has(input) { grid-template-columns: auto repeat(3, minmax(0, 1fr)); }
+  .case-clinical-controls label { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+  .case-clinical-controls:has(input) label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .case-clinical-controls .field { min-height: 42px; padding: 7px 10px; font-size: var(--text-small); text-overflow: ellipsis; }
+  .case-clinical-controls .case-knowledge-switch { flex-wrap: nowrap; }
+  .case-clinical-current-visit { margin: 0; }
+  .case-clinical-current-visit:has(+ .section-help) { grid-column: 1; }
+  .case-clinical-current-visit + .section-help { grid-column: 2; margin: 0; }
+  .case-clinical-current-visit, .case-clinical-current-visit + .section-help { overflow-wrap: anywhere; }
+  .case-clinical-origin { font-size: var(--text-caption); color: var(--color-ink-soft); }
+  .case-clinical-bar { align-items: center; border-top: 1px solid var(--color-border); padding-top: 10px; gap: 10px 16px; }
+  .case-clinical-legend { flex: 1 1 460px; flex-direction: column; align-items: start; gap: 6px; font-size: 14px; }
+  .case-clinical-legend > div { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  .case-clinical-zoom button { padding: 4px 10px; min-height: 36px; border-color: var(--color-border); background: #fffdf8; color: var(--color-ink); }
+  .case-clinical-zoom button::before, .case-clinical-details .case-clinical-source-btn::before, .case-clinical-links button::before { content: none; }
+  .case-clinical-zoom .case-clinical-expand { color: var(--color-cinnabar); border-color: currentColor; }
+  .case-clinical-viewport { border-color: #dcc9b0; border-radius: 4px; background: #fffefa; }
+  .case-clinical-viewport:not(.is-expanded) { max-height: clamp(320px, 52dvh, 720px); }
+  .case-clinical-viewport.is-expanded .case-clinical-canvas { margin-block: auto; }
+  .case-clinical-dot { font-size: clamp(13px, 1.55cqw, 19px); }
+  .case-clinical-node .case-clinical-label {
+    font-size: clamp(14px, 1.52cqw, 18px);
+    max-width: 14.5cqw;
+    line-height: 1.4;
+    background: #fffefaf2;
+  }
+  .case-clinical-label[data-above="true"] { top: auto; bottom: calc(100% + 3px); }
+  .case-clinical-node .case-clinical-label[data-left="true"] {
+    inset: 50% calc(100% + 8px) auto auto;
+    transform: translateY(-50%);
+    max-width: 24cqw;
+  }
+  .case-clinical-edge { padding: 1px 5px; border-radius: 3px; font-size: clamp(12px, 1.3cqw, 15px); }
+  @container (max-width: 780px) {
+    .case-clinical-dot { font-size: 1.65cqw; }
+    .case-clinical-node .case-clinical-label { padding: 0 .1cqw; font-size: 1.55cqw; }
+    .case-clinical-edge { font-size: 1.35cqw; padding: 0 .25cqw; }
+  }
+  .case-clinical-edge[aria-pressed="true"] { background: #faeddb; border-color: currentColor; }
+  .case-clinical-network .case-clinical-evidence {
+    background: #fcf6eb;
+    border: 1px solid var(--color-border);
+    border-left: 3px solid var(--color-cinnabar);
+    border-radius: 2px;
+    padding: 12px 16px;
+    font-size: var(--text-small);
+    overflow-wrap: anywhere;
+    scroll-margin-block: 104px 32px;
+  }
+  .case-clinical-evidence h4 { display: inline; color: var(--color-cinnabar); margin-right: 16px; }
+  .case-clinical-evidence h4 + p { display: inline; }
+  .case-clinical-evidence summary, .case-clinical-links summary { color: var(--color-ink-soft); cursor: pointer; }
+  .case-clinical-evidence ul { padding: 0; margin: 6px 0 0; list-style: none; }
+  .case-clinical-evidence li + li { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--color-border); }
+  .case-clinical-evidence .case-clinical-source-btn, .case-clinical-links button { color: var(--color-cinnabar); box-shadow: none; }
+}
 .case-clinical-source > summary { cursor: pointer; font-weight: 700; margin-bottom: 10px; }
 .case-evidence-jump { border: 0; background: transparent; padding: 0; font: inherit; color: var(--color-cinnabar); text-decoration: underline; text-align: left; cursor: pointer; }
 .case-visualization-intro :is(.case-visualization-toggle, .case-visualization-scope) { display: none; }

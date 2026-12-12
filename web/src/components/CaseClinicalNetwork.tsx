@@ -8,9 +8,11 @@ import {
   routeNetworkEdges,
   type LayoutEdge,
   type LayoutNode,
+  type NetworkLayout,
+  type RoutedEdge,
 } from "./caseNetworkLayout";
 
-const kinds: Record<string, { label: string; color: string }> = {
+const defaultKinds: Record<string, { label: string; color: string }> = {
   western_diagnosis: { label: "病", color: "#275590" },
   tcm_diagnosis: { label: "病", color: "#275590" },
   syndrome: { label: "证", color: "#744a96" },
@@ -22,7 +24,7 @@ const kinds: Record<string, { label: string; color: string }> = {
   formula: { label: "方", color: "#aa482b" },
   herb: { label: "药", color: "#147386" },
 };
-const relationColors: Record<string, string> = {
+const defaultRelationColors: Record<string, string> = {
   differentiation: "#6f4a91",
   manifestation: "#b35b45",
   basis: "#8d5b44",
@@ -37,6 +39,30 @@ const relationColors: Record<string, string> = {
   addition: "#b3772f",
   addition_basis: "#a3551c",
 };
+const desktopKinds = { ...defaultKinds, treatment: { ...defaultKinds.treatment, color: "#85601b" } };
+const desktopRelations = { ...defaultRelationColors, treatment: "#90671e" };
+
+// Fit only the display frame. Keep the original node coordinates, paths and label routing.
+function graphFrame(layout: NetworkLayout, edges: RoutedEdge[]) {
+  if (!layout.points.size) return { left: 0, top: 0, height: layout.height, sideLabelX: null };
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const { x, y } of layout.points.values()) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y - 84);
+    bottom = Math.max(bottom, y + 96);
+  }
+  // A cubic curve stays within the bounds of its endpoints and control points.
+  for (const { start, control1, control2, end } of edges) {
+    top = Math.min(top, start.y - 32, control1.y - 32, control2.y - 32, end.y - 32);
+    bottom = Math.max(bottom, start.y + 32, control1.y + 32, control2.y + 32, end.y + 32);
+  }
+  const height = Math.max(280, Math.ceil(bottom - top));
+  const offset = (left + right - layout.width) / 2;
+  const sideLabelX = left - offset >= layout.width * .28 ? left : null;
+  return { left: offset, top: Math.floor((top + bottom - height) / 2), height, sideLabelX };
+}
+
 type GroupedEdge = ClinicalGraphEdge & { rows: ClinicalGraphEdge[] };
 const prescriptionRelationLabels: Record<string, string> = {
   base: "基于方剂",
@@ -84,6 +110,16 @@ export function CaseClinicalNetwork({
   onScopeChange?: (mode: "visit" | "entity", key: string) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const evidence = useRef<HTMLDivElement>(null);
+  const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 1200px)").matches);
+  const kinds: typeof defaultKinds = desktop ? desktopKinds : defaultKinds;
+  const relationColors: typeof defaultRelationColors = desktop ? desktopRelations : defaultRelationColors;
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1200px)");
+    const update = () => setDesktop(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   const [mode, setMode] = useState<"entity" | "visit">("visit");
   const [query, setQuery] = useState("");
   const [entity, setEntity] = useState("");
@@ -186,6 +222,14 @@ export function CaseClinicalNetwork({
     </span>;
   };
   const prescriptionVisit = (id: string) => visitByPrescription.get(id) ?? id.replace(/^prescription:/, "visit:");
+  const prescriptionCaption = (node: CaseGraphNode) => {
+    if (!desktop || mode !== "entity") return prescriptionTitle(node);
+    const id = prescriptionVisit(node.id);
+    const ordinal = nodes.get(id)?.properties["诊次序号"];
+    const name = caseName(id);
+    if (!name || ordinal === undefined || ordinal === null || ordinal === "") return prescriptionTitle(node);
+    return `第${ordinal}诊 · ${name}`;
+  };
   const nodeTitle = (id: string) => {
     const node = nodes.get(id);
     if (!node) return id;
@@ -249,17 +293,28 @@ export function CaseClinicalNetwork({
   const layout = useMemo(() => computeNetworkLayout(layoutNodes, layoutEdges), [layoutNodes, layoutEdges]);
   const routing = useMemo(() => routeNetworkEdges(layoutEdges, layoutNodes, layout.points), [layoutEdges, layoutNodes, layout.points]);
   const labelPositions = useMemo(() => placeEdgeLabels(routing.edges, layoutNodes, layout.points, selectedEdge), [routing.edges, layoutNodes, layout.points, selectedEdge]);
+  const frame = useMemo(() => desktop
+    ? graphFrame(layout, routing.edges)
+    : { left: 0, top: 0, height: layout.height, sideLabelX: null }, [desktop, layout, routing.edges]);
+  // Leave the middle of a vertical prescription-to-formula link free for its label.
+  const labelsAbove = useMemo(() => {
+    const ids = new Set<string>();
+    for (const edge of routing.edges) {
+      if (edge.start.x === edge.end.x) ids.add(edge.start.y < edge.end.y ? edge.source : edge.target);
+    }
+    return ids;
+  }, [routing.edges]);
   const activeEdge = filteredGroups.find(edge => edge.id === selectedEdge);
   const activeNode = nodes.get(selectedNode);
   const visibleKinds = useMemo(() => [...new Map(layoutNodes.flatMap(node => {
     const kind = kinds[node.type];
     return kind ? [[kind.label, { key: node.type, ...kind }] as const] : [];
-  })).values()], [layoutNodes]);
+  })).values()], [layoutNodes, kinds]);
   const visibleRelations = useMemo(() => [...new Map(filteredGroups.map(edge => [edge.type, {
     key: edge.type,
     label: edge.label,
     color: relationColors[edge.type] ?? "#61798c",
-  }])).values()], [filteredGroups]);
+  }])).values()], [filteredGroups, relationColors]);
   const medicationRows = useMemo(() => {
     const byHerb = new Map<string, ClinicalGraphEdge[]>();
     for (const edge of scopeRows) {
@@ -284,15 +339,21 @@ export function CaseClinicalNetwork({
   const adjacent = new Set(filteredGroups.flatMap(edge => [edge.source, edge.target]));
 
   useEffect(() => {
+    if (desktop && !expanded && (selectedEdge || selectedNode)) {
+      evidence.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [desktop, expanded, selectedEdge, selectedNode]);
+
+  useEffect(() => {
     if (!expanded) return;
     const viewport = canvas.current?.parentElement?.parentElement;
     if (!viewport) return;
     const availableWidth = viewport.clientWidth - 28;
     const availableHeight = viewport.clientHeight - 82;
     if (availableWidth > 0 && availableHeight > 0) {
-      setExpandedZoom(Math.max(.04, Math.min(availableWidth / layout.width, availableHeight / layout.height)));
+      setExpandedZoom(Math.max(.04, Math.min(availableWidth / layout.width, availableHeight / frame.height)));
     }
-  }, [expanded, layout.width, layout.height]);
+  }, [expanded, layout.width, frame.height]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -312,7 +373,8 @@ export function CaseClinicalNetwork({
     const context = canvas.current?.getContext("2d");
     if (!context) return;
     context.setTransform(2, 0, 0, 2, 0, 0);
-    context.clearRect(0, 0, layout.width, layout.height);
+    context.clearRect(0, 0, layout.width, frame.height);
+    context.translate(-frame.left, -frame.top);
     context.lineCap = "round";
     const ordered = [...routing.edges].sort((left, right) => {
       const leftActive = left.id === selectedEdge || left.source === selectedNode || left.target === selectedNode;
@@ -341,7 +403,7 @@ export function CaseClinicalNetwork({
     }
     context.globalAlpha = 1;
     context.setLineDash([]);
-  }, [layout.height, layout.width, routing.edges, selectedEdge, selectedNode]);
+  }, [frame, layout.width, routing.edges, selectedEdge, selectedNode, relationColors]);
 
   function resetSelection() {
     setSelectedNode("");
@@ -417,9 +479,13 @@ export function CaseClinicalNetwork({
     {filteredGroups.length > 0 ? <>
       <div className="case-clinical-bar">
         <div className="case-clinical-legend" aria-label="实体与关系类别">
-          {visibleKinds.map(kind => <span key={kind.key}><i style={{ background: kind.color }} />{kind.label}</span>)}
-          {visibleRelations.map(item => <span key={item.key}><i className="case-clinical-relation-key" style={{ background: item.color }} />{item.label}</span>)}
-          {addedHerbs.size > 0 && <span><i className="case-clinical-addition-key" />{mode === "visit" ? "加用药物" : "有加用记录"}</span>}
+          <div>
+            {visibleKinds.map(kind => <span key={kind.key}><i style={{ background: kind.color }} />{kind.label}</span>)}
+            {addedHerbs.size > 0 && <span><i className="case-clinical-addition-key" />{mode === "visit" ? "加用药物" : "有加用记录"}</span>}
+          </div>
+          <div>
+            {visibleRelations.map(item => <span key={item.key}><i className="case-clinical-relation-key" style={{ background: item.color }} />{item.label}</span>)}
+          </div>
         </div>
         <div className="case-clinical-zoom" role="group" aria-label="调整图谱大小">
           <button type="button" aria-label="缩小图谱" onClick={() => setZoom(value => Math.max(.04, value / 1.2))}>−</button>
@@ -438,7 +504,7 @@ export function CaseClinicalNetwork({
               if (!viewport) return;
               const availableWidth = viewport.clientWidth - 28;
               const availableHeight = viewport.clientHeight - 82;
-              setZoom(Math.max(.04, Math.min(availableWidth / layout.width, availableHeight / layout.height)));
+              setZoom(Math.max(.04, Math.min(availableWidth / layout.width, availableHeight / frame.height)));
               resetSelection();
             }}>适应窗口</button>
             <button type="button" aria-label="复原图谱缩放" onClick={() => { setZoom(1); resetSelection(); }}>{Math.round(zoom * 100)}%</button>
@@ -447,19 +513,19 @@ export function CaseClinicalNetwork({
           </div>
         </div>}
         <div className="case-clinical-canvas" style={{
-          width: `${zoom * 100}%`,
+          width: desktop && expanded ? `${layout.width * zoom}px` : `${zoom * 100}%`,
           minWidth: 0,
-          aspectRatio: `${layout.width} / ${layout.height}`,
+          aspectRatio: `${layout.width} / ${frame.height}`,
         }}>
-          <canvas ref={canvas} width={2 * layout.width} height={2 * layout.height} aria-hidden="true" />
+          <canvas ref={canvas} width={2 * layout.width} height={2 * frame.height} aria-hidden="true" />
           {routing.edges.map(edge => {
             const point = labelPositions.get(edge.id);
             return point && <button type="button" key={edge.id} className="case-clinical-edge"
               data-explicit={edge.explicit} data-dim={Boolean((selectedEdge && selectedEdge !== edge.id)
                 || (selectedNode && edge.source !== selectedNode && edge.target !== selectedNode))}
               style={{
-                left: `${100 * point.x / layout.width}%`,
-                top: `${100 * point.y / layout.height}%`,
+                left: `${100 * (point.x - frame.left) / layout.width}%`,
+                top: `${100 * (point.y - frame.top) / frame.height}%`,
                 color: relationColors[edge.type] ?? "#61798c",
               }}
               aria-label={`${nodeTitle(edge.source)} → ${edge.label} → ${nodeTitle(edge.target)}`}
@@ -473,22 +539,23 @@ export function CaseClinicalNetwork({
             const source = nodes.get(node.id)!;
             const kind = kinds[node.type];
             const dose = node.type === "herb" ? inlineDose(node.id) : "";
-            const label = node.type === "prescription" ? prescriptionTitle(source)
+            const label = node.type === "prescription" ? prescriptionCaption(source)
               : baseFormulas.has(node.id) ? `基础方 · ${node.label}` : node.label;
             const glyph = node.type === "prescription" ? "处方"
               : mode === "visit" && addedHerbs.has(node.id) ? "加药" : kind?.label.split("／")[0] ?? source.typeLabel;
             return <button type="button" key={node.id} className="case-clinical-node"
               data-addition={addedHerbs.has(node.id)} data-dim={Boolean(selectedNode && !adjacent.has(node.id))}
               style={{
-                left: `${100 * point.x / layout.width}%`,
-                top: `${100 * point.y / layout.height}%`,
+                left: `${100 * (point.x - frame.left) / layout.width}%`,
+                top: `${100 * (point.y - frame.top) / frame.height}%`,
                 color: kind?.color,
               }}
               aria-label={`${kind?.label ?? source.typeLabel} · ${nodeTitle(node.id)}${dose ? " " + dose : ""}`}
               aria-pressed={selectedNode === node.id} title={nodeTitle(node.id)}
               onClick={() => { setSelectedEdge(""); setSelectedNode(selectedNode === node.id ? "" : node.id); }}>
               <span className="case-clinical-dot"><b>{glyph}</b></span>
-              <span className="case-clinical-label" data-dose={Boolean(dose)}>
+              <span className="case-clinical-label" data-dose={Boolean(dose)}
+                data-above={labelsAbove.has(node.id)} data-left={point.x === frame.sideLabelX && !labelsAbove.has(node.id)}>
                 {label}
                 {dose && <span className="case-clinical-dose"> {dose}</span>}
               </span>
@@ -496,7 +563,8 @@ export function CaseClinicalNetwork({
           })}
         </div>
       </div>
-      <div className="case-clinical-details" aria-live="polite">
+      <div ref={evidence} className="case-clinical-details case-clinical-evidence" aria-live="polite">
+        <h4>{activeEdge ? "关系与证据" : activeNode ? "实体详情" : "来源与证据"}</h4>
         {activeEdge ? <>
           <strong>{nodeTitle(activeEdge.source)} → {activeEdge.label} → {nodeTitle(activeEdge.target)}</strong>
           <p>{activeEdge.type === "disease_correspondence" ? "文献范畴对应 · 本诊记录两侧病名"
