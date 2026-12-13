@@ -6,7 +6,7 @@ import { createResearchAssistantTask, getAssistantCasePage } from "../api/assist
 import { getAnalysisTask, type AnalysisTask } from "../api/datasets";
 import { restoreLatestAssistantTask } from "../api/task-restoration";
 import { searchCatalogEntities, type KnowledgeEntity, type KnowledgeSearchPage } from "../api/catalog";
-import { getCaseCorpusSummary, type CaseCategory, type CaseCorpusSummary, type ReferenceCase } from "../api/caseCorpus";
+import { getCaseCorpusSummary, type CaseCorpusSummary, type ReferenceCase } from "../api/caseCorpus";
 import { CaseCorpusEvidenceDetail } from "../components/CaseCorpusEvidence";
 
 const entityTypes = [
@@ -121,7 +121,9 @@ export function ResearchAssistantPage() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [corpus, setCorpus] = useState<CaseCorpusSummary | null>(null);
-  const [caseCategory, setCaseCategory] = useState<CaseCategory>("");
+  const [requestedCategory, setCaseCategory] = useState("");
+  const caseCategory = corpus?.categories?.find(item => item.key === requestedCategory)?.key ?? "";
+  const draftEdited = useRef(false);
   const [referenceCases, setReferenceCases] = useState<Array<{ id: number; title: string }>>([]);
   const mounted = useRef(true);
   const submitting = useRef(false);
@@ -160,7 +162,11 @@ export function ResearchAssistantPage() {
       setTask(saved);
       // Restoration never restores model consent or resubmits a saved question.
       const question = saved.input_parameters.question;
-      if (typeof question === "string") setQuestion((current) => current || question.slice(0, 2000));
+      if (!draftEdited.current && typeof question === "string") {
+        setQuestion(question.slice(0, 2000));
+        const scope = saved.input_parameters.caseCategory;
+        if (typeof scope === "string") setCaseCategory(scope);
+      }
     }).catch((cause: unknown) => {
       if (active && generation === taskGeneration.current) setRestoreError(errorMessage(cause));
     }).finally(() => { if (active) setRestoring(false); });
@@ -171,6 +177,10 @@ export function ResearchAssistantPage() {
     const draft = (location.state as { draftQuestion?: unknown } | null)?.draftQuestion;
     if (typeof draft === "string") setQuestion(draft.slice(0, 2000));
     const references = (location.state as { referenceCases?: unknown } | null)?.referenceCases;
+    if (typeof draft === "string" || (Array.isArray(references) && references.length)) {
+      draftEdited.current = true;
+      setCaseCategory("");
+    }
     setReferenceCases(Array.isArray(references) ? references.filter((item): item is { id: number; title: string } =>
       item && typeof item === "object" && Number.isSafeInteger(item.id) && item.id > 0 && typeof item.title === "string").slice(0, 4) : []);
     clearConsent();
@@ -217,8 +227,9 @@ export function ResearchAssistantPage() {
   }
 
   function fillExample() {
+    draftEdited.current = true;
     setCaseCategory("fibrosis_test");
-    setQuestion("肺纤维化医案中，同一诊次同时出现“干咳”和“气短”的记录有哪些？请摘录其中一诊的原文依据。");
+    setQuestion("肺纤维化医案中，同一诊次同时出现“干咳”和“气短”的记录有哪些？请摘录一条原文依据。");
     clearConsent();
   }
 
@@ -290,7 +301,10 @@ export function ResearchAssistantPage() {
   const showPager = snapshotCases.length > 0 && (page > 1 || canAdvance);
   const caseRecords = browse?.results ?? snapshotCases;
   const selection = referenceSelection?.taskId === task?.id ? referenceSelection : null;
+  const firstRef = result?.answerMode === "verbatim" ? result.quoteReferences?.[0] : undefined;
+  const noQuote = result?.answerMode === "verbatim" && !direct && result.quoteReferences?.length === 0;
   const activeRecord = caseRecords.find(record => selection?.key === referenceKey(record))
+    ?? (page === 1 && firstRef ? snapshotCases.find(record => record.refId === firstRef) : undefined)
     ?? (page === 1 ? snapshotCases.find(record => citedEvidence.has(record.refId)) : undefined)
     ?? caseRecords[0];
   const selectedQuote = activeRecord && selection?.key === referenceKey(activeRecord) ? selection?.quote : undefined;
@@ -312,13 +326,24 @@ export function ResearchAssistantPage() {
     setReferenceSelection(null);
   }
 
+  const firstChoice = useRef<HTMLButtonElement>(null);
+  const retryChoice = useRef<HTMLButtonElement>(null);
+  const focusPage = useRef(false);
+  useEffect(() => {
+    if (!focusPage.current || browse?.loading) return;
+    focusPage.current = false;
+    if (browse && !selection?.focus) (pageFailure ? retryChoice : firstChoice).current?.focus();
+  }, [browse, pageFailure, selection]);
+
   async function loadCasePage(target: number) {
     if (!task || !result || pageRequest.current?.taskId === task.id || target < 1 || target === page) return;
+    focusPage.current = true;
     if (target === 1) { showSnapshot(); return; }
     if (pageRequest.current) cancelPageRequest();
     const previous = { taskId: task.id, page, count, results: browse?.results };
     const request = new AbortController();
     pageRequest.current = { taskId: task.id, controller: request };
+    setReferenceSelection(current => current && { ...current, focus: false });
     setCaseBrowse({ ...previous, loading: target });
     try {
       const data = await getAssistantCasePage(task.id, target, request.signal);
@@ -350,7 +375,9 @@ export function ResearchAssistantPage() {
   useEffect(() => {
     if (selection?.focus && referenceHeading.current) {
       referenceHeading.current.focus({ preventScroll: true });
-      referenceHeading.current.scrollIntoView({ block: "nearest" });
+      const mark = referenceHeading.current.parentElement?.querySelector("mark.assistant-review-mark");
+      if (mark) mark.scrollIntoView({ block: "center" });
+      else referenceHeading.current.scrollIntoView({ block: "start" });
     }
   }, [selection]);
 
@@ -362,7 +389,7 @@ export function ResearchAssistantPage() {
 
   function returnToAnswer() {
     answerHeading.current?.focus({ preventScroll: true });
-    answerHeading.current?.scrollIntoView({ block: "nearest" });
+    answerHeading.current?.scrollIntoView({ block: "start" });
   }
   const allEvidence = [
     ...(result?.evidence?.entities ?? []).map((item) => ({ refId: item.refId, title: `${item.label} · ${item.stableId}`, detail: `${item.source ?? "来源未登记"} ${item.sourceVersion ?? ""}` })),
@@ -379,13 +406,13 @@ export function ResearchAssistantPage() {
           <form className="panel case-form" onSubmit={(event) => void submitQuestion(event)}>
             <div className="panel-header"><div><h2 className="section-title-sm">提出研究问题</h2><p className="section-help">参考医案按诊次检索，结果保存到当前账号。</p></div><span className="page-heading-icon"><Bot size={19} /></span></div>
             {referenceCases.length > 0 && <div className="assistant-reference-selection"><strong>已选参考医案</strong>{referenceCases.map(record => <p key={record.id}>{record.title}</p>)}<button type="button" className="btn btn-secondary" onClick={() => { setReferenceCases([]); clearConsent(); }}>清除选择</button></div>}
-            <div className="case-form-fields"><label className="form-label">医案范围<select className="field" value={caseCategory} onChange={event => { setCaseCategory(event.target.value as CaseCategory); clearConsent(); }}><option value="">按问题自动匹配</option>
+            <div className="case-form-fields"><label className="form-label">医案范围<select className="field" value={caseCategory} onChange={event => { draftEdited.current = true; setCaseCategory(event.target.value); clearConsent(); }}><option value="">按问题自动匹配</option>
               {corpus?.categories?.map(({ key, label, count }) => <option key={key} value={key}>{label}（{count}）</option>)}</select></label>
             <div className="assistant-prompt-label"><label className="form-label" htmlFor="assistant-question">问题</label>
               {corpus?.categories?.some(item => item.key === "fibrosis_test" && item.count) &&
                 <button type="button" onClick={fillExample} disabled={busy || restoring}>填入肺纤维化示例</button>}
             </div>
-            <textarea className="field case-textarea" id="assistant-question" maxLength={2000} value={question} onChange={(event) => { setQuestion(event.target.value); clearConsent(); }} placeholder="可用引号指定关键词，例如“干咳”和“气短”。" required />
+            <textarea className="field case-textarea" id="assistant-question" maxLength={2000} value={question} onChange={(event) => { draftEdited.current = true; setQuestion(event.target.value); clearConsent(); }} placeholder="可用引号指定关键词，例如“干咳”和“气短”。" required />
             <p className="section-help">{corpus?.available ? `参考医案 ${corpus.recordCount.toLocaleString("zh-CN")} 条 · 关键词检索` : "参考医案库连接待核验"}{corpus?.modelConfiguration?.configured ? ` · ${corpus.modelConfiguration.name}` : " · 证据整理模型未配置，可正常检索原案"}</p>
             <div className="assistant-search-options">
               {rewriteAvailable && <label className="proteomics-consent">
@@ -464,7 +491,7 @@ export function ResearchAssistantPage() {
                   {!policy && <p className="notice-info">这是旧版检索结果。若要按同一诊次筛选，请写明需要同时出现的症状后重新检索。</p>}
                 </>)}
                 {result.answer && <>
-                  <h3 className="section-title-sm">{direct ? "原案直接摘录" : result.answerMode === "verbatim" ? "仲景 1.5B · 证据摘录" : "模型回答"}</h3>
+                  <h3 className="section-title-sm">{noQuote ? "仲景 1.5B · 未选出引文" : direct ? "原案直接摘录" : result.answerMode === "verbatim" ? "仲景 1.5B · 证据摘录" : "模型回答"}</h3>
                   {result.answerMode === "verbatim" ? result.answer.split("\n").map((line, index) => {
                     const ref = result.quoteReferences?.[index];
                     const record = ref ? snapshotCases.find(item => item.refId === ref) : undefined;
@@ -480,7 +507,7 @@ export function ResearchAssistantPage() {
                       <button type="button" key={referenceKey(record)} className="assistant-source" aria-controls={REVIEW_SOURCE_ID}
                         onClick={() => chooseReference(record, { citation: true })}><Search size={14} />查看出处 · {record.title}</button>)}
                   </>}
-                  <p className="section-help">{!direct && <>{result.model?.name ?? "未知模型"} · {result.model?.version ?? "版本未知"} · </>}请核对引用，勿用于临床决策。</p>
+                  <p className="section-help">{!direct && <>{result.model?.name ?? "未知模型"} · {result.model?.version ?? "版本未知"} · </>}{noQuote ? "下方医案为检索结果，未被模型引用。" : "请核对引用，勿用于临床决策。"}</p>
                 </>}
                 <p className="section-help">本次问题　{String(task.input_parameters.question ?? "")}</p>
                 {vector ? <p className="section-help">
@@ -506,8 +533,8 @@ export function ResearchAssistantPage() {
                 {caseRecords.length > 0 && <h3 className="section-title-sm">参考医案 · 本页 {caseRecords.length} 条</h3>}
                 {showPager && <p className="section-help">每页 {CASE_PAGE_SIZE} 条。后续页仅供查阅，不改变回答和引用。</p>}
                 {caseRecords.length ? <ul className="assistant-review-choices" id="assistant-case-list" aria-busy={Boolean(browse?.loading)}>
-                  {caseRecords.map(record => <li key={referenceKey(record)}>
-                    <button type="button" className="assistant-review-choice" aria-controls={REVIEW_SOURCE_ID}
+                  {caseRecords.map((record, index) => <li key={referenceKey(record)}>
+                    <button type="button" className="assistant-review-choice" ref={index === 0 ? firstChoice : undefined} aria-controls={REVIEW_SOURCE_ID}
                       aria-current={activeRecord === record ? "true" : undefined} disabled={Boolean(browse?.loading)}
                       onClick={() => chooseReference(record)}>
                       <span>{record.title}{record.visitStage && record.visitStage !== record.title ? " · " + record.visitStage : ""}
@@ -530,7 +557,7 @@ export function ResearchAssistantPage() {
                 {browse?.notice && <p className="section-help" role="status">{browse.notice}</p>}
                 {pageFailure && <div className="notice-error" role="alert">
                   <p>{pageFailure.message}</p>
-                  <button className="btn btn-secondary" type="button" onClick={() => void loadCasePage(pageFailure.target)}>重试翻页</button>
+                  <button className="btn btn-secondary" type="button" ref={retryChoice} onClick={() => void loadCasePage(pageFailure.target)}>重试翻页</button>
                 </div>}
                 {allEvidence.length > 0 && <><h3 className="section-title-sm">知识目录证据 · {allEvidence.length} 条</h3><ul className="proteomics-pathways">{allEvidence.map((item) => <li key={item.refId}><strong>{citedEvidence.has(item.refId) ? "已引用 · " : ""}{item.title}</strong><span>{item.detail}</span></li>)}</ul></>}
               </div>

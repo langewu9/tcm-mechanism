@@ -180,6 +180,7 @@ const flush=async(h,beforeEffects)=>{for(let i=0;i<10;i++)await Promise.resolve(
 
   // Reopen a saved extract: quote order can differ from source order. Never guess a missing source.
   const saved=task(91,'succeeded','干咳\n无匹配出处\n摘录甲\n旧摘录无编号');
+  saved.input_parameters.caseCategory='fibrosis_test';
   Object.assign(saved.result,{answerMode:'verbatim',quoteReferences:['B','unknown','A'],citations:['A','B']});
   saved.result.evidence.cases=[{id:11,refId:'A',title:'合成甲',visitStage:'初诊',originalExcerpt:'前文。摘录甲。后文。'},{id:22,refId:'B',title:'合成乙',visitStage:'二诊',originalExcerpt:'主诉：前文。干咳。后文。',clinicalFeatures:{'主诉':'前文。干咳。后文。'}},{id:33,title:'旧记录无编号'}];
   const submissions=called('create').length;
@@ -193,9 +194,10 @@ const flush=async(h,beforeEffects)=>{for(let i=0;i<10;i++)await Promise.resolve(
   const detail=()=>find(h,node=>node.type==='CaseCorpusEvidenceDetail');
   const pane=()=>find(h,node=>node.props?.id==='assistant-review-source');
   const heading=()=>find(h,node=>node.props?.className?.includes('assistant-review-source-heading'));
-  assert.ok(text(pane()).includes('合成甲'),'A cited case is preselected without jumping or calling APIs');
+  assert.ok(text(pane()).includes('合成乙'),'Follow answer order, not retrieval order');
+  assert.equal(find(h,n=>n.type==='select' && nodes(n).some(row=>row.props?.value==='fibrosis_test')).props.value,'fibrosis_test');
   assert.equal(links[0].props['aria-controls'],pane().props.id);
-  assert.equal(detail().props.record.refId,'A');
+  assert.equal(detail().props.record.refId,'B');
   let focused=false,scrolled=false;
   heading().props.ref.current={focus(opts){assert.equal(opts.preventScroll,true);focused=true;},scrollIntoView(){scrolled=true;}};
   links[0].props.onClick();h.render();
@@ -401,7 +403,9 @@ const flush=async(h,beforeEffects)=>{for(let i=0;i<10;i++)await Promise.resolve(
   assert.equal(pages().length,1,'A double click starts just one request');
   const second=pages()[0];assert.deepEqual(second.args.slice(0,2),[101,2]);
   assert.match(text(pager()),/正在读取第 2 页/);assert.equal(button(h,'下一页').props.disabled,true);
+  let pageFocused=false;choices()[0].props.ref.current={focus(){pageFocused=true;}};
   second.resolve(pageData(2));await flush(h);
+  assert.ok(pageFocused);
   assert.match(text(pager()),/第 2 \/ 3 页 · 共 9 条/);
   assert.deepEqual(choices().map(text),[5,6,7,8].map(i=>'合成医案'+i));
   assert.equal(detail().props.record.id,5);assert.equal(detail().props.highlightQuote,undefined);
@@ -492,6 +496,14 @@ const flush=async(h,beforeEffects)=>{for(let i=0;i<10;i++)await Promise.resolve(
   assert.match(text(pager()),/第 2 \/ 3 页 · 共 9 条/);
   button(h,'查看出处 · 合成医案2').props.onClick();h.render();
   assert.deepEqual(rawQuotes(),[quote]);assert.equal(detail().props.highlightQuote,'原文2。');h.cleanup();
+  const declined=makeTask(120,9);
+  Object.assign(declined.result,{answer:'证据不足',quoteReferences:[],citations:[],answerMode:'verbatim',answerOrigin:'model'});
+  await openCaseTask(declined);
+  assert.match(text(h.value),/未选出引文/);assert.doesNotMatch(text(h.value),/查看出处|已引用/);h.cleanup();
+  h=assistant({}, {state:{draftQuestion:'新问题'}});h.render('ResearchAssistantPage');
+  called('restore').at(-1).resolve(saved);await flush(h);
+  assert.equal(find(h,n=>n.props?.id==='assistant-question').props.value,'新问题');
+  assert.equal(find(h,n=>n.type==='select' && nodes(n).some(row=>row.props?.value==='fibrosis_test')).props.value,'');h.cleanup();
   const none=task(106,'succeeded','');
   none.result.evidence.caseCorpus={available:true,matchedCount:0,browsableCount:0,truncated:false,matchPolicy:strictPolicy};
   await openCaseTask(none);assert.match(text(h.value),/同诊次同时满足 · 0 条/);
