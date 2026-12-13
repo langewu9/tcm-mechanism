@@ -1,6 +1,6 @@
 import { apiRequest } from "./client";
 
-export type CaseCategory = "" | "pulmonary" | "stroke" | "stomach" | "pharyngitis" | "general";
+export type CaseCategory = "" | "pulmonary" | "fibrosis_test" | "stroke" | "stomach" | "pharyngitis" | "general";
 export type CaseCorpusSummary = {
   available: boolean; sourceName: string; version: string | null; checksumSha256: string | null;
   recordCount: number; retrievalMethod: "keyword";

@@ -8,6 +8,12 @@ from .models import CaseCorpusDocument, RagCorpusRelease
 
 CORPUS_SLUG = "curated-tcm-cases"
 CATEGORIES = dict(CaseCorpusDocument.Category.choices)
+# This topic has its own release category. Check its full name before inferring
+# the broader pulmonary scope from individual words such as 肺 or 咳嗽.
+FIBROSIS_TOPIC = re.compile(r"(?:特发性)?肺(?:间质)?纤维化|(?<![a-z0-9])ipf(?![a-z0-9])", re.I)
+# A request for the topic itself is a valid browse query, even where the
+# disease is not repeated in the text of every follow-up.
+TOPIC_ONLY = re.compile(r"(?:请|帮我|查询|查找|检索|整理|相关|的|中|有哪些|参考|专题|医案|病例|病案|诊次|记录|[，。！？、?\s])*")
 DOMAIN_TERMS = {
     "pulmonary": ("肺", "肺系", "肺系疾病", "咳嗽", "咳痰", "喘息", "哮喘", "肺痿", "肺痈", "咯血"),
     "stroke": ("中风", "卒中", "脑梗", "脑出血", "偏瘫", "失语", "口眼歪斜"),
@@ -49,6 +55,8 @@ def query_terms(question: str) -> list[str]:
 
 
 def query_domain(question: str) -> str | None:
+    if FIBROSIS_TOPIC.search(question):
+        return CaseCorpusDocument.Category.FIBROSIS_TEST
     domains = [key for key, words in DOMAIN_TERMS.items() if any(word in question for word in words)]
     return domains[0] if len(domains) == 1 else None
 
@@ -77,14 +85,46 @@ def corpus_summary(release=None):
     return result
 
 
+def _same_visit_terms(content: str) -> list[str]:
+    """Recognise an explicit list, e.g. 干咳、气短. Do not impose AND on free-form questions."""
+    quoted = re.findall(r'[“"]([^”"\n]{1,40})[”"]', content)
+    if "或" in content:
+        return []
+    if quoted:
+        return list(dict.fromkeys(term.strip() for term in quoted if term.strip()))[:8]
+    for clause in re.split(r"[，。！？；：,;:?!]", content):
+        clause = re.sub(r"^(?:请|检索|查找|同时|出现|包含|提到|记录|有|伴有|伴|存在|\s)+", "", clause)
+        clause = re.split(r"的(?:医案|记录|诊次|病例|患者)", clause, maxsplit=1)[0]
+        words = re.split(r"[、\s]+", clause.strip())
+        if 2 <= len(words) <= 8 and all(re.fullmatch(r"[\u3400-\u9fff]{2,8}", w) and w not in STOP_WORDS for w in words):
+            return list(dict.fromkeys(words))
+    return []
+
+
 def ranked_documents(release, question="", category="", *, infer_category=False):
     query = CaseCorpusDocument.objects.using("case_rag").filter(release=release)
+    categories = CaseCorpusDocument.Category
+    inferred = query_domain(question) if infer_category and not category else None
+    if inferred == categories.FIBROSIS_TEST:
+        # Older releases may not yet contain the dedicated corpus.
+        if query.filter(category=inferred).exists():
+            category = inferred
+        inferred = None
     if category:
         query = query.filter(category=category)
-    elif infer_category and (inferred := query_domain(question)):
-        # General cases can concern any disease; include them in automatic recall.
-        query = query.filter(Q(category=inferred) | Q(category=CaseCorpusDocument.Category.GENERAL))
-    terms = query_terms(question)
+    elif inferred:
+        scopes = [inferred, categories.GENERAL]
+        if inferred == categories.PULMONARY:
+            scopes.append(categories.FIBROSIS_TEST)
+        query = query.filter(category__in=scopes)
+
+    # The importer prefixes every search_text with the topic. Once scoped,
+    # that prefix must not satisfy a second, unrelated symptom or drug query.
+    scoped = infer_category and category == categories.FIBROSIS_TEST
+    content = FIBROSIS_TOPIC.sub(" ", question) if scoped else question
+    if scoped and FIBROSIS_TOPIC.search(question) and TOPIC_ONLY.fullmatch(content):
+        return query.order_by("source_record_id"), []
+    terms = query_terms(content)
     if not question.strip():
         return query.order_by("category", "source_record_id"), terms
     identifier = question.strip()
@@ -92,12 +132,25 @@ def ranked_documents(release, question="", category="", *, infer_category=False)
         by_id = query.filter(Q(source_record_id__iexact=identifier) | Q(source_record_id__iendswith=":" + identifier))
         if by_id.exists():
             return by_id.order_by("category", "source_record_id"), terms
+    if scoped:
+        required = _same_visit_terms(content)
+        # In topic + keyword searches the complete word takes precedence over
+        # arbitrary two-character substrings (e.g. a non-existent herb).
+        if (not required and re.fullmatch(r"[\u3400-\u9fffA-Za-z]{2,12}", content.strip())
+                and not re.search("或|和|伴|与|的|有|请|查|检索|记录|如何|哪些|什么|医案", content)):
+            required = [content.strip()]
+        if required:
+            for word in required:
+                query = query.filter(original_text__icontains=word)
+            terms = list(dict.fromkeys(required + terms))[:18]
     if not terms:
         return query.none(), terms
     condition = Q()
     score = Value(0, output_field=IntegerField())
     for term in terms:
-        hit = Q(search_text__icontains=term) | Q(original_text__icontains=term)
+        hit = Q(original_text__icontains=term)
+        if not scoped:
+            hit |= Q(search_text__icontains=term)
         condition |= hit
         score += Case(When(hit, then=Value(3 + min(len(term), 8))), default=Value(0), output_field=IntegerField())
     # Rank the complete matching set before slicing; late records must remain eligible.

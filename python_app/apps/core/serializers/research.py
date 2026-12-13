@@ -7,6 +7,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.case_rag.models import CaseCorpusDocument
 from ..exceptions import ResourceConflict
 from ..models import AnalysisTask, MedicalCase, MedicalCaseAuditEvent, MedicalCaseCandidate, ResearchDataset, ResearchDatasetAuditEvent, ResearchDatasetRow
 
@@ -254,7 +255,7 @@ class ResearchAssistantRequestSerializer(serializers.Serializer):
     )
     useModel = serializers.BooleanField(default=False)
     caseIds = serializers.ListField(child=serializers.IntegerField(min_value=1), max_length=4, required=False, default=list)
-    caseCategory = serializers.ChoiceField(choices=["", "pulmonary", "stroke", "stomach", "pharyngitis", "general"], required=False, default="")
+    caseCategory = serializers.ChoiceField(choices=["", *CaseCorpusDocument.Category.values], required=False, default="")
     confirmModelSharing = serializers.BooleanField(default=False)
 
     def validate(self, attrs):

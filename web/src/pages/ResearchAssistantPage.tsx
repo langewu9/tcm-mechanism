@@ -14,13 +14,6 @@ const entityTypes = [
   ["compound", "成分"], ["syndrome", "证候"], ["gene", "基因"], ["protein", "蛋白"], ["pathway", "通路"],
 ];
 const entityLabels = Object.fromEntries(entityTypes.filter(([value]) => value).map(([value, label]) => [value, label]));
-const caseCategoryLabels: Record<string, string> = {
-  pulmonary: "肺系",
-  stroke: "中风",
-  stomach: "胃病",
-  pharyngitis: "咽炎",
-  general: "综合",
-};
 const taskStatusLabels: Record<AnalysisTask["status"], string> = { queued: "排队中", running: "运行中", succeeded: "已完成", failed: "失败", cancelled: "已取消" };
 
 type AssistantResult = {
@@ -185,7 +178,8 @@ export function ResearchAssistantPage() {
           <form className="panel case-form" onSubmit={(event) => void submitQuestion(event)}>
             <div className="panel-header"><div><h2 className="section-title-sm">提出研究问题</h2><p className="section-help">问题和任务结果会归属于当前账号，保留任务号及引用的数据来源版本。</p></div><span className="page-heading-icon"><Bot size={19} /></span></div>
             {referenceCases.length > 0 && <div className="assistant-reference-selection"><strong>已选参考医案</strong>{referenceCases.map(record => <p key={record.id}>{record.title}</p>)}<button type="button" className="btn btn-secondary" onClick={() => { setReferenceCases([]); setAllowModel(false); }}>清除选择</button></div>}
-            <div className="case-form-fields"><label className="form-label">医案范围<select className="field" value={caseCategory} onChange={event => { setCaseCategory(event.target.value as CaseCategory); setAllowModel(false); }}><option value="">全部类别</option>{Object.entries(caseCategoryLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+            <div className="case-form-fields"><label className="form-label">医案范围<select className="field" value={caseCategory} onChange={event => { setCaseCategory(event.target.value as CaseCategory); setAllowModel(false); }}><option value="">按问题自动匹配</option>
+              {corpus?.categories?.map(({ key, label, count }) => <option key={key} value={key}>{label}（{count}）</option>)}</select></label>
             <label className="form-label" htmlFor="assistant-question">问题<textarea className="field case-textarea" id="assistant-question" maxLength={2000} value={question} onChange={(event) => { setQuestion(event.target.value); setAllowModel(false); }} placeholder="例如：检索咳嗽伴咳痰的医案，并查看证型与方药原文。" required /></label>
             <p className="section-help">{corpus?.available ? `参考医案 ${corpus.recordCount.toLocaleString("zh-CN")} 条 · 关键词检索` : "参考医案库连接待核验"}{corpus?.modelConfiguration?.configured ? ` · 模型配置：${corpus.modelConfiguration.name}` : " · 生成模型未配置，可正常检索原案"}</p>
             <label className="proteomics-consent"><input type="checkbox" checked={allowModel} disabled={!corpus?.modelConfiguration?.configured} onChange={(event) => setAllowModel(event.target.checked)} /><span><strong>使用本机 / 内网模型整理本次证据</strong><small>发送本次问题、所选知识记录和参考医案片段；不发送个人医案或附件。</small></span></label></div>

@@ -63,6 +63,9 @@ class CaseCorpusTests(APITestCase):
 
     def test_category_and_query_filter_and_empty_page(self):
         self.authenticate()
+        # The category label is 脑系. Put the query in the record independently of that label.
+        self.make_document("stroke-hit", "stroke", text="中风")
+        self.make_document("other-hit", "general", text="中风")
         response = self.client.get(reverse("case-corpus-list"), {"category": "stroke", "q": "中风"})
         self.assertEqual(response.data["count"], 1)
         self.assertEqual(response.data["results"][0]["category"], "stroke")
@@ -83,6 +86,60 @@ class CaseCorpusTests(APITestCase):
         self.assertEqual(response.status_code, 202)
         frozen = AnalysisTask.objects.get(pk=response.data["id"]).input_parameters["evidenceSnapshot"]
         self.assertEqual([row["category"] for row in frozen["cases"]], ["general"])
+
+    @patch("apps.core.tasks.run_research_assistant_task.apply_async")
+    def test_assistant_accepts_fibrosis_scope_and_keeps_it_strict(self, enqueue):
+        self.authenticate()
+        self.make_document("other", "pulmonary", text="肺纤维化 咳嗽")
+        response = self.client.post(reverse("research-assistant"), {
+            "question": "咳嗽", "entityIds": [], "caseCategory": "fibrosis_test",
+        }, format="json")
+        self.assertEqual(response.status_code, 202)
+        params = AnalysisTask.objects.get(pk=response.data["id"]).input_parameters
+        self.assertEqual(params["caseCategory"], "fibrosis_test")
+        self.assertEqual([d["category"] for d in params["evidenceSnapshot"]["cases"]], ["fibrosis_test"])
+        self.assertFalse(params["useModel"])
+        enqueue.assert_called_once()
+        invalid = self.client.post(reverse("research-assistant"), {
+            "question": "咳嗽", "entityIds": [], "caseCategory": "invented",
+        }, format="json")
+        self.assertEqual(invalid.status_code, 400)
+        enqueue.assert_called_once()
+
+    def test_fibrosis_auto_scope_ignores_shared_import_prefix_and_respects_explicit_choice(self):
+        target = self.make_document("follow-up", "fibrosis_test", text="二诊 干咳 气短")
+        other = self.make_document("ordinary", "pulmonary", text="肺纤维化 干咳 气短")
+        self.make_document("different", "fibrosis_test", text="二诊 口干")
+        CaseCorpusDocument.objects.using("case_rag").filter(category="fibrosis_test").update(
+            search_text="肺纤维化 间质性肺病")
+        for question in ("肺纤维化 干咳", "肺间质纤维化 气短", "IPF 干咳"):
+            snapshot = build_case_snapshot(question)
+            self.assertEqual(snapshot["matchedCount"], 1)
+            self.assertEqual([doc["id"] for doc in snapshot["documents"]], [target.pk])
+        self.assertEqual(build_case_snapshot("肺纤维化 罕见词甲")["matchedCount"], 0)
+        self.assertEqual(build_case_snapshot("肺纤维化 干咳无效关键词")["matchedCount"], 0)
+        self.assertEqual(build_case_snapshot("肺纤维化 “干咳无效关键词”")["matchedCount"], 0)
+        self.assertEqual(build_case_snapshot("肺纤维化医案")["matchedCount"], 3)
+        self.assertEqual(build_case_snapshot("肺纤维化 干咳", category="pulmonary")["documents"][0]["id"], other.pk)
+        self.assertIn("fibrosis_test", {d["category"] for d in build_case_snapshot("咳嗽")["documents"]})
+        pinned = build_case_snapshot("肺纤维化 干咳", [other.pk])
+        self.assertTrue(pinned["documents"][0]["selected"])
+        self.assertEqual(pinned["documents"][1]["id"], target.pk)
+
+    def test_fibrosis_keywords_must_coexist_in_one_visit_for_an_explicit_list(self):
+        target = self.make_document("both", "fibrosis_test", text="干咳，活动后气短")
+        self.make_document("first", "fibrosis_test", text="干咳")
+        self.make_document("second", "fibrosis_test", text="气短")
+        for question in ("肺纤维化医案中，干咳、气短的记录有哪些？", "肺纤维化 干咳 气短"):
+            snapshot = build_case_snapshot(question)
+            self.assertEqual(snapshot["matchedCount"], 1)
+            self.assertEqual(snapshot["documents"][0]["id"], target.pk)
+        self.assertEqual(build_case_snapshot("肺纤维化 干咳或气短")["matchedCount"], 3)
+
+    def test_auto_fibrosis_retrieval_in_older_release(self):
+        CaseCorpusDocument.objects.using("case_rag").filter(category="fibrosis_test").delete()
+        target = self.make_document("old", "pulmonary", text="肺纤维化")
+        self.assertEqual(build_case_snapshot("肺纤维化")["documents"][0]["id"], target.pk)
 
     def test_detail_returns_original_and_provenance_without_private_cases(self):
         self.authenticate()

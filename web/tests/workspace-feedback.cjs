@@ -60,7 +60,7 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
     '../api/datasets':{getAnalysisTask:deferred('poll',calls)},
     '../api/task-restoration':{restoreLatestAssistantTask:deferred('restore',calls)},
     '../api/catalog':{searchCatalogEntities:deferred('search',calls)},
-    '../api/caseCorpus':{getCaseCorpusSummary:()=>Promise.resolve({available:false})},
+    '../api/caseCorpus':{getCaseCorpusSummary:()=>Promise.resolve({available:true,recordCount:2,categories:[{key:"fibrosis_test",label:"肺纤维化",count:2}]})},
     '../components/CaseCorpusEvidence':{CaseCorpusEvidence:'CaseCorpusEvidence'},
   });
   const task=(id,status='succeeded',answer='保存的回答')=>({id,task_type:'research_assistant',status,input_parameters:{question:'保存的问题',modelConsentRecorded:true},result:{answer,evidence:{entities:[],relations:[]}}});
@@ -76,9 +76,13 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   find(h,node=>node.type==='button'&&node.props.className==='knowledge-entity-option').props.onClick();h.render();
   const questionForm=()=>find(h,node=>node.type==='form'&&nodes(node).some(child=>child.props?.id==='assistant-question'));
   const event={preventDefault(){}};
+  const scope=find(h,node=>node.type==='select'&&nodes(node).some(row=>row.props?.value==='fibrosis_test'));
+  assert.ok(text(scope).includes('肺纤维化'));
+  scope.props.onChange({target:{value:'fibrosis_test'}});h.render();
   const submit=questionForm().props.onSubmit;submit(event);submit(event);h.render();
   assert.equal(called('create').length,1,'Duplicate submit cannot create another task');
   assert.equal(called('create')[0].args[0].useModel,false);
+  assert.equal(called('create')[0].args[0].caseCategory,'fibrosis_test');
   called('create')[0].resolve(task(41,'queued'));await flush(h);runTimer();
   called('poll')[0].reject(new ApiError('连接中断','NETWORK_ERROR',null,null,0));await flush(h);
   assert.ok(text(h.value).includes('任务未重新提交'));
