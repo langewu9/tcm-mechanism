@@ -176,13 +176,17 @@
   font: inherit;
   cursor: pointer;
 }
-.case-clinical-network button.case-clinical-node { overflow: visible; background: transparent; border: 0; z-index: 3; }
+.case-clinical-network button.case-clinical-node { background: transparent; border: 0; border-radius: 50%; z-index: 3; }
 .case-clinical-network :is(.case-clinical-node, .case-clinical-edge)::before,
 .case-clinical-network :is(.case-clinical-node, .case-clinical-edge)::after { content: none; }
 .case-clinical-dot {
-  display: block;
-  width: 3.83cqw;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  container-type: inline-size;
+  width: 100%;
   aspect-ratio: 1;
+  overflow: hidden;
   border-radius: 50%;
   background: currentColor;
   box-shadow: inset 0 0 0 1px #25160e16, 0 2px 5px #3823111a;
@@ -218,26 +222,37 @@
 .case-node-tooltip dt { color: var(--color-ink-soft); }
 .case-node-tooltip dd { margin: 0; }
 .case-clinical-node[data-addition="true"] .case-clinical-dot { box-shadow: 0 0 0 3px #fbfcfe, 0 0 0 4.5px #ae693e; }
+/* Label units scale with the circle, including in the zoomed graph. */
 .case-clinical-label {
-  position: absolute;
-  top: calc(100% + 3px);
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 1px 3px;
-  font-size: .79rem;
-  font-weight: 700;
-  width: max-content;
-  max-width: 10.1cqw;
+  width: 81%;
+  color: #fff;
+  text-align: center;
+  font-size: 19.5cqw;
+  font-weight: 650;
+  line-height: 1.15;
+}
+.case-clinical-label[data-size="short"] { font-size: 24cqw; }
+.case-clinical-label[data-size="long"] { width: 72%; font-size: 17cqw; }
+.case-clinical-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.case-clinical-name:not(:last-child) { -webkit-line-clamp: 2; }
+.case-clinical-caption {
+  display: block;
+  margin-top: 3cqw;
+  font-size: 16.5cqw;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  background: #fbfcfef2;
-  border-radius: 4px;
 }
-.case-clinical-label[data-dose="true"] { max-width: min(16em, 14cqw); }
-.case-clinical-dose { color: #204459; font-variant-numeric: tabular-nums; }
 .case-clinical-network button.case-clinical-node:is(:hover, :focus-visible, [aria-pressed="true"]) { z-index: 5; }
-.case-clinical-node:is(:hover, :focus-visible, [aria-pressed="true"]) .case-clinical-label { max-width: 16em; white-space: normal; }
 .case-clinical-legend .case-clinical-relation-key { width: 18px; height: 3px; border-radius: 2px; }
 .case-clinical-edge {
   z-index: 2;
@@ -325,21 +340,8 @@
   .case-clinical-viewport { border-color: #dcc9b0; border-radius: 4px; background: #fffefa; }
   .case-clinical-viewport:not(.is-expanded) { max-height: clamp(320px, 52dvh, 720px); }
   .case-clinical-viewport.is-expanded .case-clinical-canvas { margin-block: auto; }
-  .case-clinical-node .case-clinical-label {
-    font-size: clamp(14px, 1.52cqw, 18px);
-    max-width: 14.5cqw;
-    line-height: 1.4;
-    background: #fffefaf2;
-  }
-  .case-clinical-label[data-above="true"] { top: auto; bottom: calc(100% + 3px); }
-  .case-clinical-node .case-clinical-label[data-left="true"] {
-    inset: 50% calc(100% + 8px) auto auto;
-    transform: translateY(-50%);
-    max-width: 24cqw;
-  }
   .case-clinical-edge { padding: 1px 5px; border-radius: 3px; font-size: clamp(12px, 1.3cqw, 15px); }
   @container (max-width: 780px) {
-    .case-clinical-node .case-clinical-label { padding: 0 .1cqw; font-size: 1.55cqw; }
     .case-clinical-edge { font-size: 1.35cqw; padding: 0 .25cqw; }
   }
   .case-clinical-edge[aria-pressed="true"] { background: #faeddb; border-color: currentColor; }

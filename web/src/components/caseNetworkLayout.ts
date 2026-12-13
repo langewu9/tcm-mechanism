@@ -26,9 +26,10 @@ export type NetworkLayout = {
   nodeOverlaps: number;
 };
 
-const NODE_RADIUS = 28;
+// The DOM circles and the canvas arrows share the same coordinate system.
+export const NODE_RADIUS = 46;
 const COLUMN_WIDTH = 230;
-const ROW_HEIGHT = 106;
+const ROW_HEIGHT = NODE_RADIUS * 2 + 54;
 const MIN_WIDTH = 1200;
 const MIN_HEIGHT = 700;
 const MARGIN_X = 105;
@@ -376,7 +377,7 @@ function overlaps(first: Box, second: Box) {
 export function placeEdgeLabels(edges: RoutedEdge[], nodes: LayoutNode[], positions: Map<string, Point>, selected?: string) {
   const used: Box[] = nodes.flatMap(node => {
     const point = positions.get(node.id);
-    return point ? [{ x: point.x, y: point.y, width: 168, height: 76 }] : [];
+    return point ? [{ x: point.x, y: point.y, width: NODE_RADIUS * 2, height: NODE_RADIUS * 2 }] : [];
   });
   const prioritized = [...edges].sort((left, right) => Number(right.id === selected) - Number(left.id === selected));
   const labels = new Map<string, Point>();
