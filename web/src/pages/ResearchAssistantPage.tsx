@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Bot, CircleHelp, LoaderCircle, Search, X } from "lucide-react";
 import { ApiError } from "../api/client";
 import { createResearchAssistantTask, getAssistantCasePage } from "../api/assistant";
@@ -87,6 +87,9 @@ function errorMessage(error: unknown) {
 
 export function ResearchAssistantPage() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const activeEntry = useRef(location.key);
+  useEffect(() => { activeEntry.current = location.key; }, [location.key]);
   const [search, setSearch] = useState("");
   const [searchType, setSearchType] = useState("");
   const [results, setResults] = useState<KnowledgeSearchPage | null>(null);
@@ -182,8 +185,11 @@ export function ResearchAssistantPage() {
       draftEdited.current = true;
       setCaseCategory("");
     }
-    setReferenceCases(Array.isArray(references) ? references.filter((item): item is { id: number; title: string } =>
-      item && typeof item === "object" && Number.isSafeInteger(item.id) && item.id > 0 && typeof item.title === "string").slice(0, 4) : []);
+    // Consuming an incoming draft must not clear the current form's selected cases.
+    if (typeof draft === "string" || Array.isArray(references)) {
+      setReferenceCases(Array.isArray(references) ? references.filter((item): item is { id: number; title: string } =>
+        item && typeof item === "object" && Number.isSafeInteger(item.id) && item.id > 0 && typeof item.title === "string").slice(0, 4) : []);
+    }
     clearConsent();
   }, [location.key, location.state]);
 
@@ -268,7 +274,20 @@ export function ResearchAssistantPage() {
         caseIds: referenceCases.map(record => record.id),
         caseCategory,
       });
-      if (mounted.current) setTask(created);
+      if (!mounted.current) return;
+      setTask(created);
+      // An incoming draft is a one-time prefill. On reload the saved task takes priority.
+      const state = location.state;
+      if (activeEntry.current === location.key && state && typeof state === "object"
+          && ("draftQuestion" in state || "referenceCases" in state)) {
+        const rest = { ...state };
+        delete rest.draftQuestion;
+        delete rest.referenceCases;
+        const params = new URLSearchParams(location.search);
+        params.set("assistantView", "research");
+        void navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash },
+          { replace: true, state: rest, preventScrollReset: true });
+      }
     } catch (cause) { if (mounted.current) setError(errorMessage(cause)); }
     finally { submitting.current = false; if (mounted.current) setPending(null); }
   }

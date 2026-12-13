@@ -114,7 +114,7 @@ const flush=async(h,beforeEffects)=>{for(let i=0;i<10;i++)await Promise.resolve(
   const calls=[],timers=new Map();let timerId=0;
   global.window={setTimeout(fn){timers.set(++timerId,fn);return timerId;},clearTimeout(id){timers.delete(id);}};
   const assistant=(capabilities={},location={state:null})=>harness('src/pages/ResearchAssistantPage.tsx',{
-    'react-router-dom':{Link:'Link',useLocation:()=>location},
+    'react-router-dom':{Link:'Link',useLocation:()=>({...location}),useNavigate:()=>(...args)=>calls.push({name:'replaceEntry',args})},
     'lucide-react':new Proxy({}, {get:(_,key)=>key}),
     '../api/client':{ApiError},
     '../api/assistant':{createResearchAssistantTask:deferred('create',calls),getAssistantCasePage:deferred('casePage',calls)},
@@ -517,6 +517,31 @@ const flush=async(h,beforeEffects)=>{for(let i=0;i<10;i++)await Promise.resolve(
   called('restore').at(-1).resolve(saved);await flush(h);
   assert.equal(find(h,n=>n.props?.id==='assistant-question').props.value,'新问题');
   assert.equal(find(h,n=>n.type==='select' && nodes(n).some(row=>row.props?.value==='fibrosis_test')).props.value,'');h.cleanup();
+  const beforeDraft=called('replaceEntry').length;
+  const incoming={key:'inbound',pathname:'/assistant',search:'?keep=1',hash:'#answer',
+    state:{draftQuestion:'旧草稿',referenceCases:[{id:11,title:'合成医案'}],other:7}};
+  h=assistant({},incoming);h.render('ResearchAssistantPage');
+  called('restore').at(-1).resolve(saved);await flush(h);
+  button(h,'清除选择').props.onClick();button(h,'填入肺纤维化示例').props.onClick();h.render();
+  questionForm().props.onSubmit(event);called('create').at(-1).reject(new Error('offline'));await flush(h);
+  assert.equal(called('replaceEntry').length,beforeDraft,'A failed submission keeps the incoming draft');
+  questionForm().props.onSubmit(event);called('create').at(-1).resolve(task(121));await flush(h);
+  const [target,options]=called('replaceEntry').at(-1).args;
+  assert.deepEqual(target,{pathname:'/assistant',search:'keep=1&assistantView=research',hash:'#answer'});
+  assert.deepEqual(options,{replace:true,state:{other:7},preventScrollReset:true});
+  assert.equal(incoming.state.referenceCases.length,1,'Router state must not be mutated');h.cleanup();
+  h=assistant({}, {...target,state:options.state});h.render('ResearchAssistantPage');
+  called('restore').at(-1).resolve(saved);await flush(h);
+  assert.equal(find(h,n=>n.props?.id==='assistant-question').props.value,saved.input_parameters.question);
+  assert.equal(find(h,n=>n.type==='select'&&nodes(n).some(row=>row.props?.value==='fibrosis_test')).props.value,'fibrosis_test');
+  assert.doesNotMatch(text(h.value),/已选参考医案/);h.cleanup();
+  h=assistant({},incoming);h.render('ResearchAssistantPage');
+  called('restore').at(-1).resolve(null);await flush(h);
+  questionForm().props.onSubmit(event);h.render();
+  incoming.key='newer';incoming.state={draftQuestion:'更新的草稿'};h.render();
+  called('create').at(-1).resolve(task(122));await flush(h);
+  assert.equal(called('replaceEntry').length,beforeDraft+1,'A slow submission cannot consume a newer draft');
+  assert.equal(find(h,n=>n.props?.id==='assistant-question').props.value,'更新的草稿');h.cleanup();
   const none=task(106,'succeeded','');
   none.result.evidence.caseCorpus={available:true,matchedCount:0,browsableCount:0,truncated:false,matchPolicy:strictPolicy};
   await openCaseTask(none);assert.match(text(h.value),/同诊次同时满足 · 0 条/);
