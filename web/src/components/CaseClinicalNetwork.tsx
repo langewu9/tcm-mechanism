@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clinicalRowsForScope, type ClinicalScope } from "./caseClinicalScope";
 import { clinicalKinds, isClinicalEntity, kindByType } from "./caseClinicalEntities";
+import { graphSourceNumber, indexCaseVisits } from "./caseVisitIndex";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import type { CaseKnowledgeGraph, ClinicalGraphEdge } from "../api/case-visualization";
@@ -179,7 +180,7 @@ export function CaseClinicalNetwork({
   const [expanded, setExpanded] = useState(false);
   const zoom = expanded ? expandedZoom : inlineZoom;
   const setZoom = expanded ? setExpandedZoom : setInlineZoom;
-  const [visitIndex, setVisitIndex] = useState<CaseGraphNode[]>([]);
+  const [{ visits: visitIndex, displayCase }, setVisitIndex] = useState(() => indexCaseVisits([]));
   const [visitIndexLoading, setVisitIndexLoading] = useState(true);
   const [visitIndexError, setVisitIndexError] = useState("");
   const [entitySearchResults, setEntitySearchResults] = useState<CaseGraphNode[]>([]);
@@ -194,10 +195,7 @@ export function CaseClinicalNetwork({
     getAllCaseGraphPages<CaseGraphNode>(taskId, "nodes", { mode: "index", entityType: "visit" })
       .then(page => {
         if (!active) return;
-        const caseLabel = (node: CaseGraphNode) => String(node.properties["病例"] ?? "");
-        setVisitIndex([...page.results].sort((left, right) => caseLabel(left).localeCompare(caseLabel(right), "zh-CN")
-          || Number(left.properties["诊次序号"] ?? 9999) - Number(right.properties["诊次序号"] ?? 9999)
-          || Number(left.properties["来源行"] ?? 0) - Number(right.properties["来源行"] ?? 0)));
+        setVisitIndex(indexCaseVisits(page.results));
       })
       .catch(() => { if (active) setVisitIndexError("病例诊次列表加载失败，请刷新页面重试。"); })
       .finally(() => { if (active) setVisitIndexLoading(false); });
@@ -229,14 +227,8 @@ export function CaseClinicalNetwork({
     return { nodes, caseByVisit, visitByPrescription };
   }, [entitySearchResults, graph, visitIndex]);
 
-  const caseName = (visitId: string) => {
-    const properties = nodes.get(visitId)?.properties;
-    const stable = properties?.["病例主标识"];
-    if (typeof stable === "string" && stable) return stable;
-    const indexed = properties?.["病例"];
-    return nodes.get(caseByVisit.get(visitId) ?? "")?.label
-      ?? (typeof indexed === "string" ? indexed : undefined);
-  };
+  const caseName = (visitId: string) =>
+    displayCase(nodes.get(visitId), nodes.get(caseByVisit.get(visitId) ?? "")?.label);
   const visitTitle = (id: string) => {
     const node = nodes.get(id);
     const ordinal = node?.properties["诊次序号"];
@@ -251,7 +243,7 @@ export function CaseClinicalNetwork({
     const file = properties["来源文件"];
     const sheet = properties["来源表"];
     const row = properties["来源行"];
-    const record = properties["来源记录编号"];
+    const record = graphSourceNumber(properties["来源记录编号"], row);
     const source = [file, sheet, sheet && row !== undefined ? `第 ${row} 行` : "",
       record ? `来源编号 ${record}` : ""].filter(Boolean).join(" · ");
     const reference = graph.source?.key === "reference";
@@ -469,15 +461,18 @@ export function CaseClinicalNetwork({
         <button type="button" aria-pressed={mode === "visit"} onClick={() => { setMode("visit"); resetFilters(); }}>按诊次</button>
       </div>
       {mode === "entity" ? <>
-        <label className="form-label">搜索实体<input className="field" type="search" value={query} placeholder="病名、证型、症状、治法、方剂或药物"
+        <label className="form-label">搜索实体<input className="field" type="search" value={query} placeholder="如咳嗽、肺肾亏虚、甘草"
           onChange={event => { setQuery(event.target.value); setEntitySearchResults([]); setEntity(undefined); resetFilters(); }} /></label>
         <label className="form-label">中心实体<select className="field" value={root} onChange={event => { setEntity(nodes.get(event.target.value)); resetFilters(); }}>
           {entitySearchLoading && <option value="">正在搜索实体…</option>}
           {!entitySearchLoading && !matches.length && <option value="">没有匹配实体</option>}
           {matches.slice(0, 150).concat(matches.findIndex(node => node.id === root) >= 150 ? matches.filter(node => node.id === root) : []).map(node =>
-            <option key={node.id} value={node.id}>{kindByType.get(node.type)?.label ?? node.typeLabel} · {node.label}</option>)}
+            <option key={node.id} value={node.id}>{kindByType.get(node.type)?.label ?? node.typeLabel} · {node.type === "prescription"
+              ? nodeTitle(node.id) : node.label}</option>)}
         </select></label>
-      </> : <label className="form-label">病例与诊次<select className="field" value={currentVisit} onChange={event => openVisit(event.target.value)}>
+      </> : <label className="form-label">病例与诊次<select className="field" value={currentVisit}
+        title={caseName(currentVisit)?.startsWith("PF-") ? "按病例在本图谱中的首次来源行编号，复诊沿用同一编号。" : undefined}
+        onChange={event => openVisit(event.target.value)}>
         {visitIndexLoading && <option value="">正在读取病例诊次…</option>}
         {visitIndex.map(node => <option key={node.id} value={node.id}>{visitTitle(node.id)}</option>)}
       </select></label>}
