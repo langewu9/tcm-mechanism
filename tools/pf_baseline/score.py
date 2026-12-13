@@ -1,12 +1,12 @@
 """Reproduce aggregate test scores without a model, API key, or medical database."""
 import argparse
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from dataset import rotate
-from evaluate import cases_for, verify_run
-from protocol import FIELDS, MODEL, read_rows, setup_project
+from evaluate import COPY_TASKS, cases_for, verify_run
+from protocol import FIELDS, MODEL, digest, read_rows, setup_project
 
 NONE = "未提及"
 
@@ -69,18 +69,58 @@ def stability(original, shifted):
             "same_nonempty_selection": same_positive, "correct_both": both_right}
 
 
-def score(directory):
+def copy_metrics(items, predictions):
+    """Exact-match against the frozen text. The model receives no provenance or score hints."""
+    verify_run(items, predictions)
+    run = []
+    by_kind, by_case = defaultdict(list), defaultdict(list)
+    first = wrong_source = truncated = 0
+    for item, result in zip(items, predictions):
+        gold = digest(item["messages"][2]["content"])
+        prediction = result["prediction"]
+        cut = result["truncated"]
+        if type(cut) is not bool or (cut and prediction is not None):
+            raise ValueError("Invalid truncation state")
+        if prediction not in (None, "mismatch") and (len(prediction) != 64 or any(c not in "0123456789abcdef" for c in prediction)):
+            raise ValueError("Expected a text digest, not raw output")
+        case = item["sources"][0]["group"]
+        trio = (item, gold, prediction)
+        run.append(trio)
+        by_case[case].append(trio)
+        if item["task"] == "field":
+            by_kind[item["kind"]].append(trio)
+        choices = [digest(s["text"]) for s in item["sources"]]
+        first += gold == choices[0]
+        wrong_source += prediction != gold and prediction in choices
+        truncated += cut
+    if not run:
+        raise ValueError("No copy items")
+    macro = sum(sum(g == p for _, g, p in part) / len(part) for part in by_case.values()) / len(by_case)
+    result = dict(totals(run), truncated=truncated, copied_other_line=wrong_source, always_first=first,
+                  early_mismatch=sum(p == "mismatch" for _, _, p in run),
+                  groups=len(by_case), group_macro_percent=round(100 * macro, 2))
+    if by_kind:
+        result["by_kind"] = {k: totals(rows) for k, rows in sorted(by_kind.items())}
+    return result
+
+
+def score(directory, full=False):
     setup_project()
     original = read_run(directory, "quote")
     shifted = read_run(directory, "rotate")
     controls = read_run(directory, "control")
-    return {"model": MODEL + " Q8_0", "intent": conditions(read_run(directory, "intent")),
-            "quote": selection(original), "rotate": selection(shifted), "paired": stability(original, shifted),
-            "control": selection(controls)}
+    report = {"model": MODEL + " Q8_0", "intent": conditions(read_run(directory, "intent")),
+              "quote": selection(original), "rotate": selection(shifted), "paired": stability(original, shifted),
+              "control": selection(controls)}
+    if full:
+        for task in COPY_TASKS:
+            report[task] = copy_metrics(cases_for(directory, task), read_rows(directory / (task + ".predictions.jsonl")))
+    return report
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--full", action="store_true", help="Require field and visit predictions as well")
     args = parser.parse_args()
-    print(json.dumps(score(args.directory), ensure_ascii=False, indent=2))
+    print(json.dumps(score(args.directory, args.full), ensure_ascii=False, indent=2))
