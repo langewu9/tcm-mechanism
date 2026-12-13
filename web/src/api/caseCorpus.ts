@@ -5,6 +5,7 @@ export type CaseCorpusSummary = {
   available: boolean; sourceName: string; version: string | null; checksumSha256: string | null;
   recordCount: number; retrievalMethod: "keyword";
   categories: Array<{ key: CaseCategory; label: string; count: number }>;
+  queryRewriteAvailable?: boolean;
   modelConfiguration?: { configured: boolean; name: string | null; version: string | null };
 };
 export type ReferenceCase = {

@@ -52,15 +52,15 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
 
   const calls=[],timers=new Map();let timerId=0;
   global.window={setTimeout(fn){timers.set(++timerId,fn);return timerId;},clearTimeout(id){timers.delete(id);}};
-  const assistant=()=>harness('src/pages/ResearchAssistantPage.tsx',{
-    'react-router-dom':{Link:'Link',useLocation:()=>({state:null})},
+  const assistant=(capabilities={},location={state:null})=>harness('src/pages/ResearchAssistantPage.tsx',{
+    'react-router-dom':{Link:'Link',useLocation:()=>location},
     'lucide-react':new Proxy({}, {get:(_,key)=>key}),
     '../api/client':{ApiError},
     '../api/assistant':{createResearchAssistantTask:deferred('create',calls)},
     '../api/datasets':{getAnalysisTask:deferred('poll',calls)},
     '../api/task-restoration':{restoreLatestAssistantTask:deferred('restore',calls)},
     '../api/catalog':{searchCatalogEntities:deferred('search',calls)},
-    '../api/caseCorpus':{getCaseCorpusSummary:()=>Promise.resolve({available:true,recordCount:2,modelConfiguration:{configured:true,name:"ZhongJing-3-1.5B-V2"},categories:[{key:"fibrosis_test",label:"肺纤维化",count:2}]})},
+    '../api/caseCorpus':{getCaseCorpusSummary:()=>Promise.resolve({available:true,recordCount:2,modelConfiguration:{configured:true,name:"ZhongJing-3-1.5B-V2"},categories:[{key:"fibrosis_test",label:"肺纤维化",count:2}],...capabilities})},
     '../components/CaseCorpusEvidence':{CaseCorpusEvidence:'CaseCorpusEvidence'},
   });
   const task=(id,status='succeeded',answer='保存的回答')=>({id,task_type:'research_assistant',status,input_parameters:{question:'保存的问题',modelConsentRecorded:true},result:{answer,evidence:{entities:[],relations:[]}}});
@@ -77,7 +77,8 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   const questionForm=()=>find(h,node=>node.type==='form'&&nodes(node).some(child=>child.props?.id==='assistant-question'));
   const event={preventDefault(){}};
   assert.ok(text(h.value).includes("本次使用仲景 1.5B"));
-  const consent=()=>find(h,node=>node.type==='input'&&node.props.type==='checkbox');
+  const consent=()=>find(h,node=>node.type==='input'&&node.props.name==='useModel');
+  const rewrite=()=>find(h,node=>node.type==='input'&&node.props.name==='rewriteQuery');
   consent().props.onChange({target:{checked:true}});h.render();
   button(h,"填入肺纤维化示例").props.onClick();h.render();
   assert.ok(find(h,node=>node.props?.id==='assistant-question').props.value.includes("气短"));
@@ -90,6 +91,8 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   const submit=questionForm().props.onSubmit;submit(event);submit(event);h.render();
   assert.equal(called('create').length,1,'Duplicate submit cannot create another task');
   assert.equal(called('create')[0].args[0].useModel,false);
+  assert.equal(called('create')[0].args[0].rewriteQuery,undefined,'Older servers receive no new parameter');
+  assert.ok(!text(h.value).includes('用本机仲景理解口语问题'));
   assert.equal(called('create')[0].args[0].confirmModelSharing,false);
   assert.equal(called('create')[0].args[0].caseCategory,'fibrosis_test');
   called('create')[0].resolve(task(41,'queued'));await flush(h);runTimer();
@@ -143,5 +146,77 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   assert.equal(consent().props.disabled,true);
   attempt.reject(new Error('offline'));await flush(h);
   assert.equal(consent().props.checked,false,'Model consent expires even if submission failed');h.cleanup();
-  console.log('PASS: safe upload errors; confirmation cancel/accept/duplicate/unmount; assistant restoration, quote navigation, no restored model consent, duplicate submit, read-only retry, stale result and unmount isolation.');
+  // Follow the demo's actual link to the research page without a real server or model.
+  const params=new URLSearchParams();
+  const entry=harness('src/pages/AssistantWorkspacePage.tsx',{
+    'react-router-dom':{Link:'Link',useLocation:()=>({state:null}),useSearchParams:()=>[params]},
+    'lucide-react':new Proxy({}, {get:(_,key)=>key}),
+    '../components/assistant/AssistantExtraction':{AssistantExtraction:'AssistantExtraction'},
+    '../components/assistant/AssistantRetrieval':{AssistantRetrieval:'AssistantRetrieval'},
+    '../components/assistant/assistantDemo':{samples:[{}],questions:[{text:'合成问题'}],searchSamples:()=>[]},
+    './ResearchAssistantPage':{ResearchAssistantPage:'ResearchAssistantPage'},'../styles/assistant-workspace.css':{},
+  });
+  entry.render('AssistantWorkspacePage');
+  const route=find(entry,node=>node.type==='Link'&&text(node).includes('正式检索')).props.to;
+  assert.equal(route,'/assistant?assistantView=research');
+  params.set('assistantView',new URL(route,'https://example.invalid').searchParams.get('assistantView'));
+  assert.equal(entry.render().type,'ResearchAssistantPage');
+  const location={key:'one',state:null};
+  h=assistant({queryRewriteAvailable:true,modelConfiguration:null},location);
+  h.render(entry.value.type);entry.cleanup();await flush(h);
+  assert.ok(text(h.value).includes('用本机仲景理解口语问题'));
+  assert.equal(rewrite().props.disabled,true);
+  const prior=task(92);prior.input_parameters.queryRewriteRequested=true;
+  called('restore').at(-1).resolve(prior);await flush(h);
+  assert.ok(!rewrite().props.disabled&&!rewrite().props.checked,'Rewrite is independent and never restored');
+  assert.equal(consent().props.disabled,true);
+  const optIn=()=>{rewrite().props.onChange({target:{checked:true}});h.render();assert.ok(rewrite().props.checked);};
+  optIn();find(h,node=>node.props?.id==='assistant-question').props.onChange({target:{value:'合成口语问题'}});h.render();
+  assert.equal(rewrite().props.checked,false);
+  optIn();find(h,node=>node.type==='select'&&text(node).includes('肺纤维化')).props.onChange({target:{value:'fibrosis_test'}});h.render();
+  assert.equal(rewrite().props.checked,false);
+  optIn();location.key='two';h.render();assert.equal(rewrite().props.checked,false);
+  optIn();location.state={referenceCases:[{id:7,title:'合成参考'}]};h.render();assert.equal(rewrite().props.checked,false);
+  optIn();button(h,'清除选择').props.onClick();h.render();assert.equal(rewrite().props.checked,false);
+  const send=()=>{questionForm().props.onSubmit(event);h.render();return called('create').at(-1);};
+  optIn();const failed=send();
+  assert.ok(rewrite().props.disabled&&!rewrite().props.checked);
+  assert.equal(failed.args[0].rewriteQuery,true);
+  assert.equal(failed.args[0].useModel,false);
+  assert.equal(failed.args[0].confirmModelSharing,false);
+  failed.reject(new Error('offline'));await flush(h);
+  assert.ok(!rewrite().props.checked&&!rewrite().props.disabled);
+  const retry=send();assert.equal(retry.args[0].rewriteQuery,false);
+  retry.resolve(task(93));await flush(h);
+  optIn();const retrieval=send();
+  const retrieved=task(94,'succeeded','');
+  retrieved.result.evidence.cases=[{id:8,refId:'S',title:'合成检索结果'}];
+  retrieved.result.evidence.caseCorpus={available:true,matchedCount:1,queryRewrite:{status:'applied',terms:['合成甲','合成乙']}};
+  retrieval.resolve(retrieved);await flush(h);
+  assert.match(text(h.value),/合成甲、合成乙/);assert.match(text(h.value),/关键词命中 1 条/);assert.doesNotMatch(text(h.value),/模型回答|原案直接摘录/);
+  assert.equal(rewrite().props.checked,false);h.cleanup();
+
+  h=assistant({queryRewriteAvailable:true});h.render('ResearchAssistantPage');called('restore').at(-1).resolve(task(95));await flush(h);
+  consent().props.onChange({target:{checked:true}});h.render();
+  const modelOnly=send();assert.ok(modelOnly.args[0].useModel&&!modelOnly.args[0].rewriteQuery);
+  const direct=task(96,'succeeded','合成摘录');
+  Object.assign(direct.result,{answerOrigin:'direct',answerMode:'verbatim',quoteReferences:['A'],citations:['A']});
+  direct.result.evidence.cases=[{id:9,refId:'A',title:'合成出处'}];
+  direct.result.evidence.caseCorpus={available:true,matchedCount:1};
+  modelOnly.resolve(direct);await flush(h);
+  assert.match(text(h.value),/原案直接摘录/);
+  assert.doesNotMatch(text(h.value),/未知模型|仲景 1.5B · 证据摘录|模型回答/);
+  assert.equal(button(h,'查看出处 · 合成出处').props['aria-controls'],'assistant-case-9');
+  assert.ok(!rewrite().props.checked&&!consent().props.checked);
+  for (const status of ['unavailable','not_needed','no_terms','no_matches']){
+    optIn();consent().props.onChange({target:{checked:true}});h.render();const both=send();
+    assert.ok(both.args[0].useModel&&both.args[0].confirmModelSharing&&both.args[0].rewriteQuery);
+    const fallback=task(97);Object.assign(fallback.result,{answerOrigin:'model',answerMode:'verbatim'});
+    fallback.result.evidence.caseCorpus={available:true,matchedCount:0,queryRewrite:{status}};
+    both.resolve(fallback);await flush(h);
+    assert.match(text(h.value),/已按原问题检索/);assert.match(text(h.value),/仲景 1.5B · 证据摘录/);
+    assert.ok(!rewrite().props.checked&&!consent().props.checked);
+  }
+  h.cleanup();
+  console.log('PASS: safe upload errors; confirmation cancel/accept/duplicate/unmount; assistant entry, restoration, quote navigation, independent one-shot rewrite and model consent, rewrite fallback, duplicate submit, read-only retry, stale result and unmount isolation.');
 })().catch(error=>{console.error(error.stack);process.exitCode=1;});

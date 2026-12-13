@@ -12,7 +12,7 @@ from apps.core.models import AnalysisTask, MedicalCase, MedicalCaseCandidate
 from apps.core.services.case_analysis import (
     CaseModelUnavailable, _local_model_response, case_input_sha256, case_model_configuration,
 )
-from apps.core.services.research_assistant import ResearchAssistantError, _validated_model_text
+from apps.core.services.research_assistant import _validated_model_text
 from apps.core.tasks import run_case_analysis_task, run_research_assistant_task
 from apps.core.views.integrations import _test_model_connection
 
@@ -89,39 +89,104 @@ class LocalModelConnectorContractTests(SimpleTestCase):
         self.assertFalse(case_model_configuration()["configured"])
         with self.assertRaises(CaseModelUnavailable):
             _local_model_response({"deidentifiedText": "个人医案不参与"})
-        with self.assertRaises(ResearchAssistantError):
-            _validated_model_text("空证据", {})
+        abstention, model = _validated_model_text("空证据", {})
+        self.assertEqual(abstention["answer"], "")
+        self.assertEqual(abstention["citations"], [])
+        self.assertTrue(abstention["uncertainties"])
+        self.assertIsNone(model)
         opener.assert_not_called()
         evidence = {"cases": [
             {"refId": "case:4", "title": "一诊", "originalExcerpt": "干咳。", "caseId": "PRIVATE_IDENTIFIER"},
             {"refId": "case:5", "clinicalFeatures": {"主诉": "气短"}, "sourceDoctor": "PRIVATE_METADATA"},
         ]}
         opener.return_value.open.return_value = io.BytesIO(json.dumps({
-            "choices": [{"message": {"content": "干咳。"}, "finish_reason": "stop"}],
+            "choices": [{"message": {"content": "Q1"}, "finish_reason": "stop"}],
         }).encode())
         reply, _ = _validated_model_text("原文记录什么？", evidence)
         self.assertEqual(reply["citations"], ["case:4"])
         payload = json.loads(opener.return_value.open.call_args.args[0].data)
         self.assertNotIn("PRIVATE_", str(payload))
-        self.assertIn("气短", payload["messages"][1]["content"])
-        self.assertIn("干咳。", payload["grammar"])
+        self.assertNotIn("case:4", str(payload))
+        self.assertNotIn("气短", payload["messages"][1]["content"])
+        self.assertIn("干咳。", payload["messages"][1]["content"])
+        self.assertNotIn("干咳。", payload["grammar"])
+        self.assertIn('"Q1"', payload["grammar"])
         self.assertEqual(reply["quoteReferences"], ["case:4"])
         self.assertEqual(reply["answer"], "干咳。")
+        self.assertEqual(reply["answerOrigin"], "model")
         self.assertEqual(evidence["cases"][0]["caseId"], "PRIVATE_IDENTIFIER")
 
-    def test_zhongjing_rejects_unverifiable_text_and_preserves_evidence_source(self):
-        from apps.core.services.zhongjing import checked_quotes, evidence_options
+    @override_settings(ASSISTANT_MODEL_PROFILE="zhongjing")
+    @patch("urllib.request.build_opener")
+    def test_zhongjing_direct_or_abstain_for_six_synthetic_visit_questions(self, opener):
+        first = {"refId": "case:1", "visitStage": "初诊", "originalExcerpt": "干咳，气短。\n出现咯血。\n步行100米。"}
+        second = {"refId": "case:2", "visitStage": "二诊", "originalExcerpt": "气短。\n步行240米。"}
+        third = {"refId": "case:3", "visitStage": "三诊", "originalExcerpt": "否认咯血。"}
+        duplicate = [{**row, "originalExcerpt": "干咳。"} for row in (first, second)]
+        cases = [
+            ("请摘录同时提到“干咳”和“气短”的原句。", [first, second], "干咳，气短。", ["case:1"]),
+            ("同时提到“干咳”和“气短”的原文？", [duplicate[0], second], "", []),
+            ("三诊是否提到咯血？", [first, third], "否认咯血。", ["case:3"]),
+            ("第2诊步行多少米？", [first, second], "步行240米。", ["case:2"]),
+            ("原文中是否有“胸痛”？", [first, second, third], "", []),
+            ("请摘录二诊的“干咳”原文。", duplicate, "干咳。", ["case:2"]),
+        ]
+        for question, records, answer, refs in cases:
+            with self.subTest(question=question):
+                result, model = _validated_model_text(question, {"cases": records})
+                self.assertIsNone(model)
+                self.assertEqual(result["answer"], answer)
+                self.assertEqual(result["citations"], refs)
+                self.assertEqual(result["quoteReferences"], refs)
+                if answer:
+                    self.assertEqual(result["answerOrigin"], "direct")
+                else:
+                    self.assertTrue(result["uncertainties"])
+        opener.assert_not_called()
+
+    def test_zhongjing_rejects_unknown_conflicting_partial_or_ambiguous_sources(self):
+        from apps.core.services.zhongjing import quote_candidates
+        question = '请摘录二诊同时出现"干咳"和"气短"的原文。'
+        line = "干咳，气短。"
+        record = {"refId": "a", "visitStage": "二诊", "originalExcerpt": line}
+        for changes in (
+            {"originalExcerpt": "干咳。\n气短。"}, {"originalExcerpt": "…" + line},
+            {"originalExcerpt": "气短。", "clinicalFeatures": {"主诉": "干咳"}},
+            {"visitStage": "初诊"}, {"visitStage": "复诊"}, {"visitStage": "", "title": "专题记录 002"},
+            {"title": "一诊"}, {"originalExcerpt": "诊次：三诊\n" + line},
+            {"originalExcerpt": "一诊：" + line}, {"refId": ""},
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(quote_candidates(question, {"cases": [{**record, **changes}]}), {})
+        for legacy in ({"title": "二诊"}, {"originalExcerpt": "二诊：" + line}, {"originalExcerpt": "诊次：二诊\n" + line}):
+            options = quote_candidates(question, {"cases": [{**record, "visitStage": "", **legacy}]})
+            self.assertEqual(options["Q1"][1], "a")
+        duplicate = {**record, "refId": "b", "visitStage": "初诊"}
+        self.assertEqual(quote_candidates("“干咳”的原文", {"cases": [record, duplicate]}), {})
+        for ordinal in ("二诊", "“二诊”", '"第2诊"', "第二次就诊"):
+            with self.subTest(ordinal=ordinal):
+                selected = quote_candidates(f"请摘录{ordinal}的“干咳”原文。", {"cases": [duplicate, record]})
+                self.assertEqual(selected, {"Q1": (line, "a")})
+        self.assertEqual(quote_candidates(question, {"cases": [record, {**record, "refId": "b"}]}), {})
+
+    def test_zhongjing_rejects_unissued_ids_and_preserves_quote_order(self):
+        from apps.core.services.zhongjing import checked_quote_ids, direct_quote, quote_candidates
         evidence = {"cases": [{"refId": "a", "originalExcerpt": "干咳，气短。"},
                               {"refId": "b", "originalExcerpt": "二诊：干咳好转。"}]}
-        options = evidence_options("何时干咳好转？", evidence)
-        self.assertEqual(options, {"二诊：干咳好转。": "b"})
-        self.assertEqual(checked_quotes("未提及", options)["citations"], [])
-        with self.assertRaisesRegex(CaseModelUnavailable, "引用"):
-            checked_quotes("一诊：干咳好转。", options)
-        with self.assertRaises(CaseModelUnavailable):
-            checked_quotes("二诊：干咳好转。\n没有根据的内容", options)
-        self.assertFalse(evidence_options("是否有“胸闷”？", evidence))
-        self.assertEqual(evidence_options("“干咳”和“气短”", evidence), {"干咳，气短。": "a"})
+        options = quote_candidates("何时干咳好转？", evidence)
+        self.assertEqual(options, {"Q1": ("二诊：干咳好转。", "b")})
+        for question in ("为何二诊干咳好转？请摘录原文。", "二诊的治疗建议是什么？", "原文记录什么？", "请摘录“二诊”的原文。", "二诊是否提示病情变化？"):
+            self.assertIsNone(direct_quote(question, options))
+        self.assertEqual(checked_quote_ids("未提及", {})["quoteReferences"], [])
+        for invalid in ("", "二诊：干咳好转。", "Q1\n没有根据的内容", "Q1\nQ1", "Q2", "Q1\n未提及", '["Q1"]'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(CaseModelUnavailable, "引用"):
+                checked_quote_ids(invalid, options)
+        choices = quote_candidates("摘录“干咳”原文", evidence)
+        self.assertIsNone(direct_quote("摘录“干咳”原文", choices))
+        result = checked_quote_ids("Q2\nQ1", choices)
+        self.assertEqual(result["answer"], "二诊：干咳好转。\n干咳，气短。")
+        self.assertEqual(result["quoteReferences"], ["b", "a"])
+        self.assertEqual(result["citations"], ["b", "a"])
 
     def test_completed_and_legacy_envelopes_remain_supported(self):
         for finish_reason in ("stop", None):

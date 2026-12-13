@@ -597,7 +597,10 @@ class ResearchAssistantView(APIView):
                 raise ValidationError({"model": "本机/内网模型尚未配置，取消模型选项后仍可检索参考医案。"})
 
         try:
-            evidence, source_release_ids = build_evidence_snapshot(data["entityIds"], data["question"], data["caseIds"], data["caseCategory"])
+            evidence, source_release_ids = build_evidence_snapshot(
+                data["entityIds"], data["question"], data["caseIds"], data["caseCategory"],
+                rewrite_query=data["rewriteQuery"],
+            )
         except ResearchAssistantError as exc:
             raise ValidationError({"entityIds": str(exc)}) from exc
 
@@ -616,6 +619,7 @@ class ResearchAssistantView(APIView):
                 "evidenceSnapshot": evidence,
                 "useModel": data["useModel"],
                 "modelConsentRecorded": data["useModel"] and data["confirmModelSharing"],
+                "queryRewriteRequested": data["rewriteQuery"],
                 "modelName": settings.CASE_MODEL_NAME if data["useModel"] else None,
                 "modelVersion": settings.CASE_MODEL_VERSION if data["useModel"] else None,
             },

@@ -190,10 +190,21 @@ def serialize_document(document, *, terms=(), detail=False):
     return result
 
 
-def build_case_snapshot(question: str, case_ids=None, category="") -> dict:
+def _merge_retrieval_order(original, supplemental):
+    """Apply the evaluated reciprocal-rank fusion, keeping original ties first."""
+    scores = {}
+    for ranking in (original, supplemental):
+        for rank, record_id in enumerate(ranking, 1):
+            scores[record_id] = scores.get(record_id, 0.0) + 1 / (10 + rank)
+    return sorted(scores, key=scores.__getitem__, reverse=True)
+
+
+def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False) -> dict:
     release = active_release()
     result = {**corpus_summary(release), "matchedCount": 0, "truncated": False, "documents": []}
     if not release:
+        if rewrite_query:
+            result["queryRewrite"] = {"status": "unavailable"}
         if case_ids:
             raise CaseCorpusUnavailable("参考医案库尚不可用，请稍后重试。")
         return result
@@ -207,9 +218,53 @@ def build_case_snapshot(question: str, case_ids=None, category="") -> dict:
     result["matchedCount"] = query.count()
     selected.sort(key=lambda document: ids.index(document.pk))
     remaining = max(0, 4 - len(selected))
-    documents = selected + list(query.exclude(pk__in=ids).select_related("release")[:remaining])
+    baseline = query.exclude(pk__in=ids)
+    extra = None
+    corpus_model = CaseCorpusDocument.Category
+    if rewrite_query:
+        result["queryRewrite"] = {"status": "not_needed"}
+        fibrosis_scope = category == corpus_model.FIBROSIS_TEST or (
+            not category and FIBROSIS_TOPIC.search(question)
+            and CaseCorpusDocument.objects.using("case_rag").filter(
+                release=release, category=corpus_model.FIBROSIS_TEST
+            ).exists()
+        )
+        # Only this category was verified. Confirm the request and scope before
+        # even offering the plain search question to the loopback model.
+        if fibrosis_scope and remaining:
+            from apps.core.services.query_rewrite import rewrite_query_terms
+            rewrite = rewrite_query_terms(question)
+            if rewrite["status"] == "applied":
+                added_terms = rewrite["terms"]
+                expanded = "肺纤维化 " + "、".join(f"“{term}”" for term in added_terms)
+                supplemental, _ = ranked_documents(
+                    release, expanded, corpus_model.FIBROSIS_TEST, infer_category=True
+                )
+                supplemental_ids = list(supplemental.exclude(pk__in=ids).values_list("pk", flat=True)[:20])
+                if supplemental_ids:
+                    extra = supplemental
+                    primary_ids = list(baseline.values_list("pk", flat=True)[:20])
+                    fused = _merge_retrieval_order(primary_ids, supplemental_ids)[:remaining]
+                    found = CaseCorpusDocument.objects.using("case_rag").filter(
+                        release=release, pk__in=fused
+                    ).select_related("release").in_bulk()
+                    documents = selected + [found[item] for item in fused if item in found]
+                    terms = list(dict.fromkeys([*added_terms, *terms]))[:24]
+                    # Count the whole union, not just the candidate pool.
+                    result["matchedCount"] += supplemental.exclude(
+                        pk__in=query.order_by().values("pk")
+                    ).count()
+                else:
+                    rewrite = {"status": "no_matches", "terms": added_terms}
+            result["queryRewrite"] = rewrite
+    if extra is None:
+        documents = selected + list(baseline.select_related("release")[:remaining])
     for document in documents:
         record = serialize_document(document, terms=terms, detail=True)
+        stage = (document.structured_data or {}).get("诊次")
+        if isinstance(stage, str) and 0 < len(stage.strip()) <= 16:
+            # Snapshot field used to bind excerpts to the imported visit.
+            record["visitStage"] = stage.strip()
         # Model input and task snapshots are bounded; full text stays in the reference library.
         record.pop("originalText")
         record.pop("structuredData")
@@ -224,5 +279,9 @@ def build_case_snapshot(question: str, case_ids=None, category="") -> dict:
         record["clinicalFeatures"] = clinical
         record["selected"] = document.pk in ids
         result["documents"].append(record)
-    result["truncated"] = result["matchedCount"] > query.filter(pk__in=[document.pk for document in documents]).count()
+    displayed = [document.pk for document in documents]
+    matched_ids = set(query.filter(pk__in=displayed).values_list("pk", flat=True))
+    if extra is not None:
+        matched_ids.update(extra.filter(pk__in=displayed).values_list("pk", flat=True))
+    result["truncated"] = result["matchedCount"] > len(matched_ids)
     return result

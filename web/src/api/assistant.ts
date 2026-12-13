@@ -5,6 +5,7 @@ export type ResearchAssistantRequest = {
   question: string;
   entityIds: number[];
   useModel: boolean;
+  rewriteQuery?: boolean;
   confirmModelSharing: boolean;
   caseIds?: number[];
   caseCategory?: string;

@@ -16,11 +16,20 @@ const entityTypes = [
 const entityLabels = Object.fromEntries(entityTypes.filter(([value]) => value).map(([value, label]) => [value, label]));
 const taskStatusLabels: Record<AnalysisTask["status"], string> = { queued: "排队中", running: "运行中", succeeded: "已完成", failed: "失败", cancelled: "已取消" };
 
+const rewriteLabels = {
+  applied: "已用本机仲景补充检索。",
+  unavailable: "口语理解暂不可用，已按原问题检索。",
+  not_needed: "无需转换，已按原问题检索。",
+  no_terms: "未提取到合适的检索词，已按原问题检索。",
+  no_matches: "转换后的检索词未命中，已按原问题检索。",
+};
+
 type AssistantResult = {
   analysisKind?: string;
   source?: string;
   answer?: string;
   answerMode?: "verbatim";
+  answerOrigin?: "direct" | "model";
   quoteReferences?: string[];
   citations?: string[];
   uncertainties?: string[];
@@ -29,7 +38,11 @@ type AssistantResult = {
     entities: Array<{ refId: string; entityType: string; label: string; stableId: string; source: string | null; sourceVersion: string | null }>;
     relations: Array<{ refId: string; subject: string; predicate: string; object: string; evidenceType: string; evidenceText: string; source: string; sourceVersion: string; sourceRecordId: string }>;
     cases?: ReferenceCase[];
-    caseCorpus?: CaseCorpusSummary & { matchedCount: number; truncated: boolean };
+    caseCorpus?: CaseCorpusSummary & {
+      matchedCount: number;
+      truncated: boolean;
+      queryRewrite?: { status: keyof typeof rewriteLabels; terms?: string[] };
+    };
     truncated: boolean;
   };
 };
@@ -55,6 +68,7 @@ export function ResearchAssistantPage() {
   const [selected, setSelected] = useState<KnowledgeEntity[]>([]);
   const [question, setQuestion] = useState("");
   const [allowModel, setAllowModel] = useState(false);
+  const [allowRewrite, setAllowRewrite] = useState(false);
   const [task, setTask] = useState<AnalysisTask | null>(null);
   const [pending, setPending] = useState<"catalog" | "question" | null>(null);
   const busy = pending !== null;
@@ -78,12 +92,20 @@ export function ResearchAssistantPage() {
   const [pollError, setPollError] = useState<string | null>(null);
   const [pollAttempt, setPollAttempt] = useState(0);
   const taskGeneration = useRef(0);
-  const canUseModel = !restoring && pending !== "question" && Boolean(corpus?.modelConfiguration?.configured);
+  const canConsent = !restoring && pending !== "question";
+  const canUseModel = canConsent && Boolean(corpus?.modelConfiguration?.configured);
+  const rewriteAvailable = corpus?.queryRewriteAvailable === true;
+  const canRewrite = canConsent && rewriteAvailable;
+
+  function clearConsent() {
+    setAllowModel(false);
+    setAllowRewrite(false);
+  }
 
   useEffect(() => {
     let active = true;
     const generation = taskGeneration.current;
-    setRestoring(true); setRestoreError(null); setAllowModel(false);
+    setRestoring(true); setRestoreError(null); clearConsent();
     void restoreLatestAssistantTask().then((saved) => {
       if (!active || generation !== taskGeneration.current || !saved) return;
       setTask(saved);
@@ -102,8 +124,8 @@ export function ResearchAssistantPage() {
     const references = (location.state as { referenceCases?: unknown } | null)?.referenceCases;
     setReferenceCases(Array.isArray(references) ? references.filter((item): item is { id: number; title: string } =>
       item && typeof item === "object" && Number.isSafeInteger(item.id) && item.id > 0 && typeof item.title === "string").slice(0, 4) : []);
-    setAllowModel(false);
-  }, [location.state]);
+    clearConsent();
+  }, [location.key, location.state]);
 
   useEffect(() => {
     if (!task || !["queued", "running"].includes(task.status)) return;
@@ -148,11 +170,11 @@ export function ResearchAssistantPage() {
   function fillExample() {
     setCaseCategory("fibrosis_test");
     setQuestion("肺纤维化医案中，同时提到“干咳”和“气短”的记录有哪些？请摘录其中一诊的原文依据。");
-    setAllowModel(false);
+    clearConsent();
   }
 
   function addEntity(entity: KnowledgeEntity) {
-    setAllowModel(false);
+    clearConsent();
     setSelected((items) => items.some((item) => item.id === entity.id) || items.length >= 8 ? items : [...items, entity]);
   }
 
@@ -168,13 +190,15 @@ export function ResearchAssistantPage() {
     setPending("question");
     // Consent covers this attempt only, including when the request fails.
     const useModel = allowModel && canUseModel;
-    setAllowModel(false);
+    const rewriteQuery = allowRewrite && canRewrite;
+    clearConsent();
     try {
       const created = await createResearchAssistantTask({
         question: question.trim(),
         entityIds: selected.map((entity) => entity.id),
         useModel,
         confirmModelSharing: useModel,
+        ...(rewriteAvailable ? { rewriteQuery } : {}),
         caseIds: referenceCases.map(record => record.id),
         caseCategory,
       });
@@ -184,6 +208,8 @@ export function ResearchAssistantPage() {
   }
 
   const result = task?.status === "succeeded" ? task.result as AssistantResult : null;
+  const direct = result?.answerOrigin === "direct";
+  const rewrite = result?.evidence?.caseCorpus?.queryRewrite;
   const citedEvidence = new Set(result?.citations ?? []);
   const allEvidence = [
     ...(result?.evidence?.entities ?? []).map((item) => ({ refId: item.refId, title: `${item.label} · ${item.stableId}`, detail: `${item.source ?? "来源未登记"} ${item.sourceVersion ?? ""}` })),
@@ -199,19 +225,30 @@ export function ResearchAssistantPage() {
         <section className="workspace-split-stack">
           <form className="panel case-form" onSubmit={(event) => void submitQuestion(event)}>
             <div className="panel-header"><div><h2 className="section-title-sm">提出研究问题</h2><p className="section-help">参考医案按诊次检索，结果保存到当前账号。</p></div><span className="page-heading-icon"><Bot size={19} /></span></div>
-            {referenceCases.length > 0 && <div className="assistant-reference-selection"><strong>已选参考医案</strong>{referenceCases.map(record => <p key={record.id}>{record.title}</p>)}<button type="button" className="btn btn-secondary" onClick={() => { setReferenceCases([]); setAllowModel(false); }}>清除选择</button></div>}
-            <div className="case-form-fields"><label className="form-label">医案范围<select className="field" value={caseCategory} onChange={event => { setCaseCategory(event.target.value as CaseCategory); setAllowModel(false); }}><option value="">按问题自动匹配</option>
+            {referenceCases.length > 0 && <div className="assistant-reference-selection"><strong>已选参考医案</strong>{referenceCases.map(record => <p key={record.id}>{record.title}</p>)}<button type="button" className="btn btn-secondary" onClick={() => { setReferenceCases([]); clearConsent(); }}>清除选择</button></div>}
+            <div className="case-form-fields"><label className="form-label">医案范围<select className="field" value={caseCategory} onChange={event => { setCaseCategory(event.target.value as CaseCategory); clearConsent(); }}><option value="">按问题自动匹配</option>
               {corpus?.categories?.map(({ key, label, count }) => <option key={key} value={key}>{label}（{count}）</option>)}</select></label>
             <div className="assistant-prompt-label"><label className="form-label" htmlFor="assistant-question">问题</label>
               {corpus?.categories?.some(item => item.key === "fibrosis_test" && item.count) &&
                 <button type="button" onClick={fillExample} disabled={busy || restoring}>填入肺纤维化示例</button>}
             </div>
-            <textarea className="field case-textarea" id="assistant-question" maxLength={2000} value={question} onChange={(event) => { setQuestion(event.target.value); setAllowModel(false); }} placeholder="可用引号指定关键词，例如“干咳”和“气短”。" required />
-            <p className="section-help">{corpus?.available ? `参考医案 ${corpus.recordCount.toLocaleString("zh-CN")} 条 · 关键词检索` : "参考医案库连接待核验"}{corpus?.modelConfiguration?.configured ? ` · ${corpus.modelConfiguration.name}` : " · 生成模型未配置，可正常检索原案"}</p>
-            <label className="proteomics-consent"><input type="checkbox" checked={allowModel} disabled={!canUseModel} onChange={(event) => setAllowModel(canUseModel && event.target.checked)} /><span><strong>{corpus?.modelConfiguration?.name === "ZhongJing-3-1.5B-V2" ? "本次使用仲景 1.5B 摘录证据" : "使用本机 / 内网模型整理本次证据"}</strong><small>仅向配置的模型发送本次问题、所选目录记录和参考医案片段。仅供科研核对。</small></span></label></div>
+            <textarea className="field case-textarea" id="assistant-question" maxLength={2000} value={question} onChange={(event) => { setQuestion(event.target.value); clearConsent(); }} placeholder="可用引号指定关键词，例如“干咳”和“气短”。" required />
+            <p className="section-help">{corpus?.available ? `参考医案 ${corpus.recordCount.toLocaleString("zh-CN")} 条 · 关键词检索` : "参考医案库连接待核验"}{corpus?.modelConfiguration?.configured ? ` · ${corpus.modelConfiguration.name}` : " · 证据整理模型未配置，可正常检索原案"}</p>
+            {rewriteAvailable && <label className="proteomics-consent">
+              <input type="checkbox" name="rewriteQuery" checked={allowRewrite} disabled={!canRewrite} onChange={(event) => setAllowRewrite(canRewrite && event.target.checked)} />
+              <span><strong>用本机仲景理解口语问题</strong>
+                <small>这一步只发送本次问题，不发送医案或目录记录。仅用于肺纤维化；精确词、指定诊次和否定条件仍按原问题检索。</small>
+              </span>
+            </label>}
+            <label className="proteomics-consent">
+              <input type="checkbox" name="useModel" checked={allowModel} disabled={!canUseModel} onChange={(event) => setAllowModel(canUseModel && event.target.checked)} />
+              <span><strong>{corpus?.modelConfiguration?.name === "ZhongJing-3-1.5B-V2" ? "本次使用仲景 1.5B 摘录证据" : "使用本机 / 内网模型整理本次证据"}</strong>
+                <small>仅向配置的模型发送本次问题、所选目录记录和参考医案片段。仅供科研核对。</small>
+              </span>
+            </label></div>
             {error && <div className="notice-error" role="alert">{error}</div>}
             <div className="case-form-footer">
-              <p>{allowModel ? "请核对摘录与原案。" : "未勾选时仅检索原文。"}</p>
+              <p>{allowModel ? "请核对摘录与原案。" : allowRewrite ? "仅用仲景提取检索词。" : "未勾选时仅检索原文。"}</p>
               <button className="btn btn-primary" type="submit" disabled={busy || restoring || !question.trim()}>
                 {pending === "question" ? <><LoaderCircle size={15} className="spin" />正在提交…</> : <><Bot size={15} />{allowModel ? "检索并分析" : "检索证据"}</>}
               </button>
@@ -231,7 +268,7 @@ export function ResearchAssistantPage() {
               const hasVersionedSource = Boolean(entity.source_slug && entity.source_version);
               return <button className="knowledge-entity-option" key={entity.id} type="button" disabled={!hasVersionedSource || selected.some((item) => item.id === entity.id) || selected.length >= 8} onClick={() => addEntity(entity)}><span><strong>{entity.label}</strong><small>{entityLabels[entity.entity_type] ?? entity.entity_type} · {entity.stable_id}</small></span><small>{hasVersionedSource ? `${entity.source_slug} ${entity.source_version}` : "来源版本未登记，不能用于助手"}</small></button>;
             })}{!results.results.length && <p className="section-help">没有匹配的启用目录记录。</p>}</div>}
-            <div className="case-list-items assistant-selected-list"><h3 className="section-title-sm">已选择 {selected.length}/8</h3>{selected.length ? selected.map((entity) => <div className="panel assistant-selected-item" key={entity.id}><span><strong>{entity.label}</strong><small>{entity.source_slug ?? "来源未登记"} {entity.source_version ?? ""}</small></span><button className="btn btn-secondary" type="button" aria-label={`移除${entity.label}`} onClick={() => { setSelected((items) => items.filter((item) => item.id !== entity.id)); setAllowModel(false); }}><X size={15} /></button></div>) : <p className="section-help">无需选择实体也能直接检索医案库。</p>}</div>
+            <div className="case-list-items assistant-selected-list"><h3 className="section-title-sm">已选择 {selected.length}/8</h3>{selected.length ? selected.map((entity) => <div className="panel assistant-selected-item" key={entity.id}><span><strong>{entity.label}</strong><small>{entity.source_slug ?? "来源未登记"} {entity.source_version ?? ""}</small></span><button className="btn btn-secondary" type="button" aria-label={`移除${entity.label}`} onClick={() => { setSelected((items) => items.filter((item) => item.id !== entity.id)); clearConsent(); }}><X size={15} /></button></div>) : <p className="section-help">无需选择实体也能直接检索医案库。</p>}</div>
           </details>
         </section>
         <section className="case-list" aria-label="检索结果">
@@ -243,7 +280,7 @@ export function ResearchAssistantPage() {
             {pollError && <div className="notice-error" role="alert"><p>暂时无法读取任务进度：{pollError} 任务未重新提交。</p><button className="btn btn-secondary" type="button" onClick={() => { setPollError(null); setPollAttempt((value) => value + 1); }}>重新读取任务</button></div>}
             {result && <>
               {result.answer && <>
-                <h3 className="section-title-sm">{result.answerMode === "verbatim" ? "仲景 1.5B · 证据摘录" : "模型回答"}</h3>
+                <h3 className="section-title-sm">{direct ? "原案直接摘录" : result.answerMode === "verbatim" ? "仲景 1.5B · 证据摘录" : "模型回答"}</h3>
                 {result.answerMode === "verbatim" ? result.answer.split("\n").map((line, index) => {
                   const ref = result.quoteReferences?.[index];
                   const record = ref ? result.evidence?.cases?.find(item => item.refId === ref) : undefined;
@@ -254,9 +291,13 @@ export function ResearchAssistantPage() {
                     </button>}
                   </div>;
                 }) : <p className="assistant-answer">{result.answer}</p>}
-                <p className="section-help">{result.model?.name ?? "未知模型"} · {result.model?.version ?? "版本未知"} · 请核对引用，勿用于临床决策。</p>
+                <p className="section-help">{!direct && <>{result.model?.name ?? "未知模型"} · {result.model?.version ?? "版本未知"} · </>}请核对引用，勿用于临床决策。</p>
               </>}
               <p className="section-help">本次问题　{String(task.input_parameters.question ?? "")}</p>
+              {rewrite && <p className="section-help">
+                {result.evidence?.caseCorpus?.available === false ? "医案库不可用，未转换问题。" : rewriteLabels[rewrite.status]}
+                {rewrite.terms?.length ? ` 检索词：${rewrite.terms.join("、")}` : ""}
+              </p>}
               {!result.answer && <p className="section-help">检索完成，以下为本次参考记录。</p>}
               {result.uncertainties?.map((item, index) => <p className="notice-info" key={index}>{item}</p>)}
               {result.evidence?.caseCorpus && (result.evidence.caseCorpus.available ? <p className="section-help">关键词命中 {result.evidence.caseCorpus.matchedCount} 条 · 展示 {(result.evidence.cases ?? []).length} 条（含手动选择）。命中按记录计，可能包含复诊或否定描述。</p> : <p className="notice-info">参考医案库暂不可用，本次仅展示知识目录记录。</p>)}
@@ -264,7 +305,7 @@ export function ResearchAssistantPage() {
               <h3 className="section-title-sm">参考医案 · {(result.evidence?.cases ?? []).length} 条</h3>
               <CaseCorpusEvidence records={result.evidence?.cases ?? []} citations={result.citations} sourcePrefix="assistant-case-" />
               {!(result.evidence?.cases ?? []).length && <p className="section-help">没有命中参考医案，可以更换症状、证型或分类。</p>}
-              {allEvidence.length > 0 && <><h3 className="section-title-sm">知识目录证据 · {allEvidence.length} 条</h3><ul className="proteomics-pathways">{allEvidence.map((item) => <li key={item.refId}><strong>{citedEvidence.has(item.refId) ? "模型已引用 · " : ""}{item.title}</strong><span>{item.detail}</span></li>)}</ul></>}
+              {allEvidence.length > 0 && <><h3 className="section-title-sm">知识目录证据 · {allEvidence.length} 条</h3><ul className="proteomics-pathways">{allEvidence.map((item) => <li key={item.refId}><strong>{citedEvidence.has(item.refId) ? "已引用 · " : ""}{item.title}</strong><span>{item.detail}</span></li>)}</ul></>}
             </>}
           </section>}
         </section>

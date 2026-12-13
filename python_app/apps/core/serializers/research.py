@@ -254,6 +254,7 @@ class ResearchAssistantRequestSerializer(serializers.Serializer):
         child=serializers.IntegerField(min_value=1), min_length=0, max_length=8
     )
     useModel = serializers.BooleanField(default=False)
+    rewriteQuery = serializers.BooleanField(default=False)
     caseIds = serializers.ListField(child=serializers.IntegerField(min_value=1), max_length=4, required=False, default=list)
     caseCategory = serializers.ChoiceField(choices=["", *CaseCorpusDocument.Category.values], required=False, default="")
     confirmModelSharing = serializers.BooleanField(default=False)

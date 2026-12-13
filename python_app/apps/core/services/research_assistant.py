@@ -25,22 +25,22 @@ from .case_analysis import (
 logger = logging.getLogger(__name__)
 MAX_ASSISTANT_ENTITIES = 8
 MAX_ASSISTANT_RELATIONS = 80
-ASSISTANT_ALGORITHM_VERSION = "research-assistant-0.5"
+ASSISTANT_ALGORITHM_VERSION = "research-assistant-0.6"
 
 
 class ResearchAssistantError(ValueError):
     """Safe validation or model configuration error for the research assistant."""
 
 
-def _case_retrieval_snapshot(question: str, case_ids=None, category="") -> dict:
+def _case_retrieval_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False) -> dict:
     from apps.case_rag.services import CaseCorpusUnavailable, build_case_snapshot
     try:
-        return build_case_snapshot(question, case_ids, category)
+        return build_case_snapshot(question, case_ids, category, rewrite_query=rewrite_query)
     except CaseCorpusUnavailable as exc:
         raise ResearchAssistantError(str(exc)) from exc
 
 
-def build_evidence_snapshot(entity_ids: list[int], question: str = "", case_ids=None, category="") -> tuple[dict, list[int]]:
+def build_evidence_snapshot(entity_ids: list[int], question: str = "", case_ids=None, category="", *, rewrite_query=False) -> tuple[dict, list[int]]:
     unique_ids = list(dict.fromkeys(entity_ids))
     if len(unique_ids) > MAX_ASSISTANT_ENTITIES:
         raise ResearchAssistantError(f"最多只能选择 {MAX_ASSISTANT_ENTITIES} 个知识实体。")
@@ -110,7 +110,7 @@ def build_evidence_snapshot(entity_ids: list[int], question: str = "", case_ids=
             "sourceRecordId": relation.source_record_id,
         })
 
-    case_corpus = _case_retrieval_snapshot(question, case_ids, category)
+    case_corpus = _case_retrieval_snapshot(question, case_ids, category, rewrite_query=rewrite_query)
     return {
         "entities": entity_rows,
         "relations": relation_data,
@@ -149,9 +149,17 @@ def _bounded_model_evidence(question: str, evidence: dict) -> tuple[dict, bool]:
             truncated = True
 
     for record in evidence.get("cases", []):
-        clipped = {**record, "originalExcerpt": str(record.get("originalExcerpt", ""))[:850]}
-        if settings.ASSISTANT_MODEL_PROFILE == "zhongjing":
-            keys = ("refId", "title", "originalExcerpt" if clipped["originalExcerpt"] else "clinicalFeatures")
+        is_zhongjing = settings.ASSISTANT_MODEL_PROFILE == "zhongjing"
+        # Case snapshots already cap excerpts at 1,100 characters. Do not
+        # silently cut a sentence/negation again on the extractive path.
+        excerpt = str(record.get("originalExcerpt", ""))
+        if is_zhongjing:
+            excerpt = excerpt[:1102] + ("…" if len(excerpt) > 1102 else "")
+        else:
+            excerpt = excerpt[:850]
+        clipped = {**record, "originalExcerpt": excerpt}
+        if is_zhongjing:
+            keys = ("refId", "title", "visitStage", "originalExcerpt")
             clipped = {key: clipped[key] for key in keys if key in clipped}
         bounded["cases"].append(clipped)
         if not fits():
@@ -168,7 +176,7 @@ def _bounded_model_evidence(question: str, evidence: dict) -> tuple[dict, bool]:
     return bounded, truncated
 
 
-def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str, str]]:
+def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str, str] | None]:
     endpoint = configured_case_model_endpoint(for_assistant=True)
     if endpoint is None:
         raise CaseModelUnavailable("平台尚未完整配置本机/内网模型地址、名称和版本。非环回连接须使用 HTTPS。")
@@ -185,11 +193,21 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
     model_evidence, evidence_truncated = _bounded_model_evidence(question, evidence)
     small_model = settings.ASSISTANT_MODEL_PROFILE == "zhongjing"
     if small_model:
-        from .zhongjing import evidence_options, format_request
-        choices = evidence_options(question, model_evidence)
+        from .zhongjing import checked_quote_ids, direct_quote, format_id_request, quote_candidates
+        choices = quote_candidates(question, model_evidence)
+        # Do not turn an empty or ambiguous evidence set into a model failure
+        # and do not send it for an unconstrained answer.
         if not choices:
-            raise ResearchAssistantError("没有可供模型引用的本地证据，请更换检索词或选择参考医案。")
-        system_prompt, user_content, output_format = format_request(question, choices)
+            abstention = checked_quote_ids("未提及", {})
+            return {
+                "answer": "", "citations": [], "quoteReferences": [],
+                "uncertainties": [abstention["answer"]],
+                "modelEvidenceTruncated": evidence_truncated,
+            }, None
+        if direct := direct_quote(question, choices):
+            return {**direct, "answerMode": "verbatim", "answerOrigin": "direct",
+                    "modelEvidenceTruncated": evidence_truncated}, None
+        system_prompt, user_content, output_format = format_id_request(question, choices)
     else:
         user_content = json.dumps({"question": question, "evidence": model_evidence}, ensure_ascii=False)
         output_format = {"response_format": {"type": "json_object"}}
@@ -198,7 +216,7 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
     payload = {
         "model": model_name,
         "temperature": 0,
-        "max_tokens": 640 if small_model else 1200,
+        "max_tokens": 48 if small_model else 1200,
         **output_format,
         "messages": [
             {"role": "system", "content": system_prompt},
@@ -223,8 +241,7 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
             raise CaseModelUnavailable("本地模型响应超过安全大小限制。")
         response_data = json.loads(raw.decode("utf-8"))
         if small_model:
-            from .zhongjing import checked_quotes
-            model_result = checked_quotes(_model_message(response_data), choices)
+            model_result = checked_quote_ids(_model_message(response_data), choices)
         else:
             model_result = _model_json_object(response_data)
     except CaseModelUnavailable:
@@ -265,7 +282,7 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
         "citations": valid_citations,
         "uncertainties": uncertainties,
         "modelEvidenceTruncated": evidence_truncated,
-        **({"answerMode": "verbatim", "quoteReferences": model_result.get("quoteReferences", [])} if small_model else {}),
+        **({"answerMode": "verbatim", "answerOrigin": "model", "quoteReferences": model_result.get("quoteReferences", [])} if small_model else {}),
     }, {"name": model_name, "version": model_version}
 
 
@@ -288,11 +305,17 @@ def run_research_assistant(task: AnalysisTask) -> dict:
         "completedAt": timezone.now().isoformat(),
     }
     if not parameters.get("useModel"):
-        result["uncertainties"] = ["本次只检索本地知识目录与医案库，没有调用生成式模型。"]
+        if (evidence.get("caseCorpus") or {}).get("queryRewrite"):
+            result["uncertainties"] = ["本次未请求模型整理原案；口语改写只使用本次问题。"]
+        else:
+            result["uncertainties"] = ["本次只检索本地知识目录与医案库，没有调用生成式模型。"]
         return result
 
     generated, model = _validated_model_text(question, evidence)
     result.update(generated)
-    result["source"] = "local_model_with_catalog_and_case_corpus"
+    if model:
+        result["source"] = "local_model_with_catalog_and_case_corpus"
+    elif result.get("answerOrigin") == "direct":
+        result["source"] = "direct_local_case_excerpt"
     result["model"] = model
     return result
