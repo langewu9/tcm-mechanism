@@ -24,6 +24,12 @@ const rewriteLabels = {
   no_matches: "转换后的检索词未命中，已按原问题检索。",
 };
 
+const vectorLabels = {
+  applied: "本次已用本机 DeepPulse-M3 辅助检索。候选已合并去重，不代表已通过同诊次核验。",
+  unavailable: "向量补检不可用，已保留原检索结果。",
+  not_needed: "本次无需向量补检，按原检索规则处理。",
+};
+
 type AssistantResult = {
   analysisKind?: string;
   source?: string;
@@ -51,6 +57,7 @@ type AssistantResult = {
       };
       truncated: boolean;
       queryRewrite?: { status: keyof typeof rewriteLabels; terms?: string[] };
+      vectorRetrieval?: { status: keyof typeof vectorLabels; addedCount?: number; partial?: boolean };
     };
     truncated: boolean;
   };
@@ -85,17 +92,25 @@ export function ResearchAssistantPage() {
   const [question, setQuestion] = useState("");
   const [allowModel, setAllowModel] = useState(false);
   const [allowRewrite, setAllowRewrite] = useState(false);
+  const [allowVector, setAllowVector] = useState(false);
   const [task, setTask] = useState<AnalysisTask | null>(null);
   const [referenceSelection, setReferenceSelection] = useState<{
     taskId: number; key: string; quote?: string; focus: boolean;
   } | null>(null);
   const [caseBrowse, setCaseBrowse] = useState<CaseBrowseState | null>(null);
-  const pageRequest = useRef<AbortController | null>(null);
+  const pageRequest = useRef<{ taskId: number; controller: AbortController } | null>(null);
   function cancelPageRequest() {
-    pageRequest.current?.abort();
+    pageRequest.current?.controller.abort();
     pageRequest.current = null;
   }
-  useEffect(() => cancelPageRequest, [task?.id]);
+  useEffect(() => {
+    // The new page controls may be clickable before the old effect cleans up.
+    // Only abort the request owned by the task that is leaving.
+    const owner = task?.id;
+    return () => {
+      if (owner !== undefined && pageRequest.current?.taskId === owner) cancelPageRequest();
+    };
+  }, [task?.id]);
 
   const [showSourceColors, setShowSourceColors] = useState(false);
   const referenceHeading = useRef<HTMLHeadingElement>(null);
@@ -126,10 +141,13 @@ export function ResearchAssistantPage() {
   const canUseModel = canConsent && Boolean(corpus?.modelConfiguration?.configured);
   const rewriteAvailable = corpus?.queryRewriteAvailable === true;
   const canRewrite = canConsent && rewriteAvailable;
+  const vectorAvailable = corpus?.vectorRetrievalAvailable === true;
+  const canUseVector = canConsent && vectorAvailable;
 
   function clearConsent() {
     setAllowModel(false);
     setAllowRewrite(false);
+    setAllowVector(false);
   }
 
   useEffect(() => {
@@ -224,6 +242,7 @@ export function ResearchAssistantPage() {
     // Consent covers this attempt only, including when the request fails.
     const useModel = allowModel && canUseModel;
     const rewriteQuery = allowRewrite && canRewrite;
+    const useVector = allowVector && canUseVector;
     clearConsent();
     try {
       const created = await createResearchAssistantTask({
@@ -232,6 +251,7 @@ export function ResearchAssistantPage() {
         useModel,
         confirmModelSharing: useModel,
         ...(rewriteAvailable ? { rewriteQuery } : {}),
+        ...(vectorAvailable ? { useVector } : {}),
         caseIds: referenceCases.map(record => record.id),
         caseCategory,
       });
@@ -248,6 +268,7 @@ export function ResearchAssistantPage() {
   // pages are transient, read-only views and never replace the task snapshot.
   const snapshotCases = result?.evidence?.cases ?? [];
   const caseCorpus = result?.evidence?.caseCorpus;
+  const vector = caseCorpus?.vectorRetrieval;
   // Never infer strict matching from the wording of a restored question.
   const policy = caseCorpus?.matchPolicy?.version === 1 ? caseCorpus.matchPolicy : undefined;
   const sameVisit = policy?.mode === "same_visit" && Array.isArray(policy.requiredTerms)
@@ -291,11 +312,12 @@ export function ResearchAssistantPage() {
   }
 
   async function loadCasePage(target: number) {
-    if (!task || !result || pageRequest.current || target < 1 || target === page) return;
+    if (!task || !result || pageRequest.current?.taskId === task.id || target < 1 || target === page) return;
     if (target === 1) { showSnapshot(); return; }
+    if (pageRequest.current) cancelPageRequest();
     const previous = { taskId: task.id, page, count, results: browse?.results };
     const request = new AbortController();
-    pageRequest.current = request;
+    pageRequest.current = { taskId: task.id, controller: request };
     setCaseBrowse({ ...previous, loading: target });
     try {
       const data = await getAssistantCasePage(task.id, target, request.signal);
@@ -320,7 +342,7 @@ export function ResearchAssistantPage() {
           : "暂时无法读取医案，请稍后重试。";
       setCaseBrowse({ ...previous, failure: { target, message } });
     } finally {
-      if (pageRequest.current === request) pageRequest.current = null;
+      if (pageRequest.current?.controller === request) pageRequest.current = null;
     }
   }
 
@@ -364,21 +386,31 @@ export function ResearchAssistantPage() {
             </div>
             <textarea className="field case-textarea" id="assistant-question" maxLength={2000} value={question} onChange={(event) => { setQuestion(event.target.value); clearConsent(); }} placeholder="可用引号指定关键词，例如“干咳”和“气短”。" required />
             <p className="section-help">{corpus?.available ? `参考医案 ${corpus.recordCount.toLocaleString("zh-CN")} 条 · 关键词检索` : "参考医案库连接待核验"}{corpus?.modelConfiguration?.configured ? ` · ${corpus.modelConfiguration.name}` : " · 证据整理模型未配置，可正常检索原案"}</p>
-            {rewriteAvailable && <label className="proteomics-consent">
-              <input type="checkbox" name="rewriteQuery" checked={allowRewrite} disabled={!canRewrite} onChange={(event) => setAllowRewrite(canRewrite && event.target.checked)} />
-              <span><strong>用本机仲景理解口语问题</strong>
-                <small>这一步只发送本次问题，不发送医案或目录记录。仅用于肺纤维化；精确词、指定诊次和否定条件仍按原问题检索。</small>
-              </span>
-            </label>}
-            <label className="proteomics-consent">
-              <input type="checkbox" name="useModel" checked={allowModel} disabled={!canUseModel} onChange={(event) => setAllowModel(canUseModel && event.target.checked)} />
-              <span><strong>{corpus?.modelConfiguration?.name === "ZhongJing-3-1.5B-V2" ? "本次使用仲景 1.5B 摘录证据" : "使用本机 / 内网模型整理本次证据"}</strong>
-                <small>仅向配置的模型发送本次问题、所选目录记录和参考医案片段。仅供科研核对。</small>
-              </span>
-            </label></div>
+            <div className="assistant-search-options">
+              {rewriteAvailable && <label className="proteomics-consent">
+                <input type="checkbox" name="rewriteQuery" checked={allowRewrite} disabled={!canRewrite} onChange={(event) => setAllowRewrite(canRewrite && event.target.checked)} />
+                <span><strong>用本机仲景理解口语问题</strong>
+                  <small>这一步只发送本次问题，不发送医案或目录记录。仅用于肺纤维化；精确词、指定诊次和否定条件仍按原问题检索。</small>
+                </span>
+              </label>}
+              {corpus?.vectorRetrievalAvailable !== undefined && <label className="proteomics-consent">
+                <input type="checkbox" name="useVector" checked={allowVector} disabled={!canUseVector} onChange={(event) => setAllowVector(canUseVector && event.target.checked)} />
+                <span><strong>试用向量补检</strong>
+                  <small>{vectorAvailable
+                    ? "仅本次将问题和检索参数交给本机 DeepPulse-M3 补充候选，不发送医案。同诊次查询不补检，只按原文核验。"
+                    : "本机 DeepPulse-M3 暂不可用，仍可按原方式检索。"}</small>
+                </span>
+              </label>}
+              <label className="proteomics-consent">
+                <input type="checkbox" name="useModel" checked={allowModel} disabled={!canUseModel} onChange={(event) => setAllowModel(canUseModel && event.target.checked)} />
+                <span><strong>{corpus?.modelConfiguration?.name === "ZhongJing-3-1.5B-V2" ? "本次使用仲景 1.5B 摘录证据" : "使用本机 / 内网模型整理本次证据"}</strong>
+                  <small>仅向配置的模型发送本次问题、所选目录记录和参考医案片段。仅供科研核对。</small>
+                </span>
+              </label>
+            </div></div>
             {error && <div className="notice-error" role="alert">{error}</div>}
             <div className="case-form-footer">
-              <p>{allowModel ? "请核对摘录与原案。" : allowRewrite ? "仅用仲景提取检索词。" : "未勾选时仅检索原文。"}</p>
+              <p>{allowModel ? "请核对摘录与原案。" : allowVector || allowRewrite ? "仅辅助检索，不用模型整理医案。" : "未勾选时仅检索原文。"}</p>
               {activeRecord && <button type="button" className="btn btn-secondary" onClick={returnToAnswer}>查看本次对照</button>}
               <button className="btn btn-primary" type="submit" disabled={busy || restoring || !question.trim()}>
                 {pending === "question" ? <><LoaderCircle size={15} className="spin" />正在提交…</> : <><Bot size={15} />{allowModel ? "检索并分析" : "检索证据"}</>}
@@ -423,7 +455,7 @@ export function ResearchAssistantPage() {
                     {sameVisit.excludedSelectedCount > 0 && "已排除不符合条件的手选医案 " + sameVisit.excludedSelectedCount + " 条。"}
                   </p>
                 </> : <>
-                  <h3 className="section-title-sm">关键词候选 · {caseCorpus.matchedCount} 条</h3>
+                  <h3 className="section-title-sm">{vector?.status === "applied" ? "关键词与向量候选" : "关键词候选"} · {caseCorpus.matchedCount} 条</h3>
                   <p className="section-help">
                     按诊次计，未核实是否同时满足所有条件，可能包含否定描述。
                     {snapshotCases.some(record => record.selected) && "手动选择的医案保留在第 1 页。"}
@@ -450,6 +482,13 @@ export function ResearchAssistantPage() {
                   <p className="section-help">{!direct && <>{result.model?.name ?? "未知模型"} · {result.model?.version ?? "版本未知"} · </>}请核对引用，勿用于临床决策。</p>
                 </>}
                 <p className="section-help">本次问题　{String(task.input_parameters.question ?? "")}</p>
+                {vector ? <p className="section-help">
+                  {vectorLabels[vector.status]}
+                  {vector.status === "applied" && vector.partial === true && "向量仅覆盖抽样记录，关键词检索范围不变。"}
+                  {vector.status === "applied" && vector.addedCount !== undefined && Number.isSafeInteger(vector.addedCount)
+                    && vector.addedCount >= 0 && "向量补检新增 " + vector.addedCount + " 条候选。"}
+                </p>
+                  : caseCorpus?.available && corpus?.vectorRetrievalAvailable !== undefined && <p className="section-help">本次未使用向量补检。</p>}
                 {rewrite && <p className="section-help">
                   {result.evidence?.caseCorpus?.available === false ? "医案库不可用，未转换问题。" : rewriteLabels[rewrite.status]}
                   {rewrite.terms?.length ? ` 检索词：${rewrite.terms.join("、")}` : ""}
@@ -464,7 +503,9 @@ export function ResearchAssistantPage() {
                     <button type="button" className="assistant-review-choice" aria-controls={REVIEW_SOURCE_ID}
                       aria-current={activeRecord === record ? "true" : undefined} disabled={Boolean(browse?.loading)}
                       onClick={() => chooseReference(record)}>
-                      <span>{record.title}{record.visitStage && record.visitStage !== record.title ? " · " + record.visitStage : ""}</span>
+                      <span>{record.title}{record.visitStage && record.visitStage !== record.title ? " · " + record.visitStage : ""}
+                        {vector?.status === "applied" && record.vectorOnly && " · 向量补检"}
+                      </span>
                       {page === 1 && citedEvidence.has(record.refId) && <span className="status-badge assistant-cited">已引用</span>}
                     </button>
                   </li>)}

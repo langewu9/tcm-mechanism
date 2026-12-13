@@ -43,8 +43,11 @@ class CaseCorpusSummaryView(APIView):
     def get(self, request):
         from apps.core.services.case_analysis import case_model_configuration
         from apps.core.services.query_rewrite import query_rewrite_available
+        from .vector_search import available
+        release = active_release()
         return Response({
-            **corpus_summary(),
+            **corpus_summary(release),
+            "vectorRetrievalAvailable": available(release),
             "modelConfiguration": case_model_configuration(for_assistant=True),
             "queryRewriteAvailable": query_rewrite_available(),
         })

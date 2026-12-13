@@ -599,7 +599,7 @@ class ResearchAssistantView(APIView):
         try:
             evidence, source_release_ids = build_evidence_snapshot(
                 data["entityIds"], data["question"], data["caseIds"], data["caseCategory"],
-                rewrite_query=data["rewriteQuery"],
+                rewrite_query=data["rewriteQuery"], use_vector=data["useVector"],
             )
         except ResearchAssistantError as exc:
             raise ValidationError({"entityIds": str(exc)}) from exc
@@ -620,6 +620,7 @@ class ResearchAssistantView(APIView):
                 "useModel": data["useModel"],
                 "modelConsentRecorded": data["useModel"] and data["confirmModelSharing"],
                 "queryRewriteRequested": data["rewriteQuery"],
+                **({"useVector": True} if data["useVector"] else {}),
                 "modelName": settings.CASE_MODEL_NAME if data["useModel"] else None,
                 "modelVersion": settings.CASE_MODEL_VERSION if data["useModel"] else None,
             },

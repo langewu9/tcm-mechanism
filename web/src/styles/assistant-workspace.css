@@ -219,6 +219,7 @@
 .assistant-research :is(.case-form-fields, .form-label, .assistant-task-result) { grid-template-columns: minmax(0, 1fr); }
 .assistant-research .field { min-width: 0; }
 .assistant-research .case-form-fields { padding: 16px 20px; gap: 13px; }
+.assistant-research .assistant-search-options { display: grid; gap: inherit; min-width: 0; }
 .assistant-research .case-form-footer { padding: 14px 20px; gap: 10px; }
 .assistant-research .case-form-footer p { flex-basis: 125px; }
 .assistant-research .assistant-catalog summary,
@@ -374,15 +375,14 @@
   .assistant-research--compare .panel-header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
   .assistant-research--compare .case-form > .case-form-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: auto auto 1fr auto;
+    grid-template-rows: auto auto 1fr;
     gap: 10px 22px;
   }
   .assistant-research--compare .case-form .form-label:has(select) { display: flex; align-items: center; white-space: nowrap; }
   .assistant-research--compare .case-form-fields > .section-help { grid-area: 1 / 2; align-self: center; margin: 0; }
   .assistant-research--compare .assistant-prompt-label { grid-area: 2 / 1; }
   .assistant-research--compare .case-textarea { grid-area: 3 / 1 / -1; }
-  .assistant-research--compare .proteomics-consent { grid-column: 2; grid-row: 2 / span 2; }
-  .assistant-research--compare .proteomics-consent + .proteomics-consent { grid-row: 4; }
+  .assistant-research--compare .assistant-search-options { grid-area: 2 / 2 / -1; }
   .assistant-research--compare .assistant-catalog .case-form-fields { grid-template-columns: 1.5fr 1fr auto; align-items: end; }
   .assistant-research--compare .assistant-catalog .notice-error { grid-column: 1 / -1; }
 }

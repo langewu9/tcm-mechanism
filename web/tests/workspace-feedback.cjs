@@ -79,7 +79,16 @@ function harness(relative,imports={}){
   subject.require=name=>name==='react'?react:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name in imports?imports[name]:(()=>{throw new Error('Unexpected import '+name);})();
   subject._compile(compile(filename),filename);
   let renderFunction;
-  function render(name,props){if(name)renderFunction=subject.exports[name];let guard=0;do{assert.ok(guard++<20,'render loop');dirty=false;cursor=0;effects=[];value=renderFunction(props);effects.forEach(run=>run());}while(dirty);return value;}
+  function render(name,props,beforeEffects){
+    if(name)renderFunction=subject.exports[name];
+    let guard=0;
+    do{
+      assert.ok(guard++<20,'render loop');dirty=false;cursor=0;effects=[];value=renderFunction(props);
+      if(beforeEffects){beforeEffects();beforeEffects=undefined;}
+      effects.forEach(run=>run());
+    }while(dirty);
+    return value;
+  }
   return {render,get value(){return value;},get writes(){return writes;},cleanup(){hooks.forEach(hook=>hook?.cleanup?.());}};
 }
 const nodes=value=>!value||typeof value!=='object'?[]:Array.isArray(value)?value.flatMap(nodes):[value,...nodes(value.props?.children)];
@@ -87,7 +96,7 @@ const text=value=>typeof value==='string'||typeof value==='number'?String(value)
 const find=(h,predicate)=>{const result=nodes(h.value).find(predicate);assert.ok(result,'Expected rendered control');return result;};
 const button=(h,label)=>find(h,node=>node.type==='button'&&text(node)===label);
 const deferred=(name,calls)=>(...args)=>new Promise((resolve,reject)=>calls.push({name,args,resolve,reject}));
-const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
+const flush=async(h,beforeEffects)=>{for(let i=0;i<10;i++)await Promise.resolve();h.render(undefined,undefined,beforeEffects);};
 
 (async()=>{
   const confirm=harness('src/components/ConfirmationDialog.tsx');
@@ -131,6 +140,7 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   assert.ok(text(h.value).includes("本次使用仲景 1.5B"));
   const consent=()=>find(h,node=>node.type==='input'&&node.props.name==='useModel');
   const rewrite=()=>find(h,node=>node.type==='input'&&node.props.name==='rewriteQuery');
+  const vector=()=>find(h,node=>node.type==='input'&&node.props.name==='useVector');
   consent().props.onChange({target:{checked:true}});h.render();
   button(h,"填入肺纤维化示例").props.onClick();h.render();
   assert.ok(find(h,node=>node.props?.id==='assistant-question').props.value.includes("气短"));
@@ -145,6 +155,8 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   assert.equal(called('create')[0].args[0].useModel,false);
   assert.equal(called('create')[0].args[0].rewriteQuery,undefined,'Older servers receive no new parameter');
   assert.ok(!text(h.value).includes('用本机仲景理解口语问题'));
+  assert.ok(!text(h.value).includes('试用向量补检'));
+  assert.equal(called('create')[0].args[0].useVector,undefined,'Older servers receive no vector option');
   assert.equal(called('create')[0].args[0].confirmModelSharing,false);
   assert.equal(called('create')[0].args[0].caseCategory,'fibrosis_test');
   called('create')[0].resolve(task(41,'queued'));await flush(h);runTimer();
@@ -300,6 +312,63 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
     assert.ok(!rewrite().props.checked&&!consent().props.checked);
   }
   h.cleanup();
+  // Vector retrieval is independent from both model choices. An old opt-in
+  // explains a saved result, but never applies to the next search.
+  const vectorTask=(id,status)=>{
+    const item=task(id,'succeeded','');
+    item.input_parameters.useVector=Boolean(status);
+    item.result.evidence.caseCorpus={available:true,matchedCount:2,matchPolicy:{version:1,mode:'keyword',requiredTerms:[],candidateCount:2,excludedSelectedCount:0},
+      ...(status?{vectorRetrieval:{status}}:{})};
+    return item;
+  };
+  const optIntoVector=()=>{vector().props.onChange({target:{checked:true}});h.render();};
+  h=assistant({vectorRetrievalAvailable:false});
+  h.render('ResearchAssistantPage');called('restore').at(-1).resolve(vectorTask(201,'applied'));await flush(h);
+  assert.ok(vector().props.disabled&&!vector().props.checked);
+  assert.match(text(h.value),/DeepPulse-M3 暂不可用/);
+  assert.match(text(h.value),/本次已用本机 DeepPulse-M3/,'Saved status is independent from current availability');
+  assert.match(text(h.value),/关键词与向量候选 · 2 条/);
+  assert.doesNotMatch(text(h.value),/向量仅覆盖抽样记录/);
+  optIntoVector();assert.ok(!vector().props.checked);
+  const disabledVector=send();assert.equal(disabledVector.args[0].useVector,undefined);
+  disabledVector.resolve(task(202));await flush(h);h.cleanup();
+
+  const routeState={key:'initial',state:null};
+  h=assistant({vectorRetrievalAvailable:true,queryRewriteAvailable:true},routeState);
+  h.render('ResearchAssistantPage');await flush(h);
+  assert.ok(vector().props.disabled&&!vector().props.checked);
+  called('restore').at(-1).resolve(vectorTask(203,'applied'));await flush(h);
+  assert.ok(!vector().props.disabled&&!vector().props.checked);
+  for (const change of [
+    ()=>{routeState.key='other';},
+    ()=>{routeState.state={referenceCases:[{id:5,title:'合成医案'}]};},
+    ()=>button(h,'清除选择').props.onClick(),
+    ()=>button(h,'填入肺纤维化示例').props.onClick(),
+    ()=>find(h,n=>n.type==='select'&&text(n).includes('肺纤维化')).props.onChange({target:{value:''}}),
+    ()=>find(h,n=>n.props?.id==='assistant-question').props.onChange({target:{value:'合成普通检索'}}),
+  ]){
+    optIntoVector();assert.ok(vector().props.checked);change();h.render();
+    assert.ok(!vector().props.checked,'Changing the search scope clears vector consent');
+  }
+  optIntoVector();const vectorOnly=send();
+  assert.ok(vectorOnly.args[0].useVector&&!vectorOnly.args[0].rewriteQuery&&!vectorOnly.args[0].useModel&&!vectorOnly.args[0].confirmModelSharing);
+  assert.ok(vector().props.disabled&&!vector().props.checked);
+  vectorOnly.reject(new Error('offline'));await flush(h);
+  assert.ok(!vector().props.checked&&!vector().props.disabled);
+  const noVector=send();assert.equal(noVector.args[0].useVector,false,'A retry requires fresh consent');
+  noVector.resolve(vectorTask(204));await flush(h);
+  assert.match(text(h.value),/本次未使用向量补检/);
+  assert.doesNotMatch(text(h.value),/本次已用本机 DeepPulse-M3/);
+  for (const [status,expected] of [['applied',/本次已用本机 DeepPulse-M3/],['unavailable',/向量补检不可用/],['not_needed',/本次无需向量补检/]]){
+    optIntoVector();optIn();consent().props.onChange({target:{checked:true}});h.render();
+    const all=send();
+    assert.ok(all.args[0].useVector&&all.args[0].rewriteQuery&&all.args[0].useModel&&all.args[0].confirmModelSharing);
+    assert.ok(!vector().props.checked&&!rewrite().props.checked&&!consent().props.checked);
+    all.resolve(vectorTask(205,status));await flush(h);assert.match(text(h.value),expected);
+    assert.doesNotMatch(text(h.value),/本次未使用向量补检/);
+  }
+  h.cleanup();
+
   // Browse task-specific pages only on demand. Page 1 and all answer links
   // stay bound to the saved evidence, even when a GET is in flight.
   const caseRecord=id=>({id,refId:'case:'+id,title:'合成医案'+id,originalExcerpt:'原文'+id+'。'});
@@ -378,6 +447,27 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   turn().resolve({page:2,pageSize:4,count:4,results:[]});await flush(h);
   assert.match(text(h.value),/已返回第 1 页/);assert.equal(detail().props.record.id,2);
   assert.ok(!nodes(h.value).some(n=>n.type==='nav'&&n.props['aria-label']==='参考医案分页'));h.cleanup();
+  // React can paint a restored task before the prior passive effect cleans
+  // up. A page click in that window belongs to the newly rendered task.
+  h=assistant();h.render('ResearchAssistantPage');
+  called('restore').at(-1).resolve(makeTask(108,9));
+  await flush(h,()=>button(h,'下一页').props.onClick());
+  const immediate=pages().at(-1);
+  assert.deepEqual(immediate.args.slice(0,2),[108,2]);
+  assert.ok(!immediate.args[2].aborted,'Delayed cleanup must not abort a newly restored task’s page');
+  immediate.resolve(pageData(2));await flush(h);
+  assert.equal(detail().props.record.id,5);assert.ok(!button(h,'下一页').props.disabled);h.cleanup();
+  const mixed=makeTask(107,9);
+  Object.assign(mixed.result.evidence.caseCorpus,{matchedCount:9,matchPolicy:plain.result.evidence.caseCorpus.matchPolicy,vectorRetrieval:{status:'applied',addedCount:1,partial:true}});
+  await openCaseTask(mixed);
+  assert.match(text(h.value),/关键词与向量候选 · 9 条/);assert.match(text(h.value),/向量补检新增 1 条候选/);
+  assert.match(text(h.value),/向量仅覆盖抽样记录/);
+  assert.ok(!choices().some(item=>text(item).includes('向量补检')));
+  const merged=pageData(2);merged.results[2].vectorOnly=true;
+  turn().resolve(merged);await flush(h);
+  assert.deepEqual(choices().map(text),['合成医案5','合成医案6','合成医案7 · 向量补检','合成医案8']);
+  button(h,'查看出处 · 合成医案2').props.onClick();h.render();
+  assert.equal(detail().props.highlightQuote,'原文2。');h.cleanup();
   // Counts and raw symptom evidence come from the saved policy and each
   // individual visit, never from the question, answer, page size or total corpus.
   const strict=makeTask(105,9);
@@ -415,5 +505,5 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   await openCaseTask(makeTask(104,9));const unmounted=turn();h.cleanup();const afterUnmount=h.writes;
   assert.ok(unmounted.args[2].aborted);unmounted.resolve(pageData(2));await flush(h);
   assert.equal(h.writes,afterUnmount,'No writes after leaving the page');
-  console.log('PASS: safe upload errors; confirmation cancel/accept/duplicate/unmount; assistant entry, restoration, side-by-side source selection, same-visit filtering labels and raw evidence, lazy task paging and pinned citations, six-class term colours, uncertainty filtering and exact quote highlighting, independent one-shot rewrite and model consent, rewrite fallback, duplicate submit, read-only retry, stale result and unmount isolation.');
+  console.log('PASS: safe upload errors; confirmation cancel/accept/duplicate/unmount; assistant entry, restoration, side-by-side source selection, same-visit filtering labels and raw evidence, lazy task paging and pinned citations, six-class term colours, uncertainty filtering and exact quote highlighting, independent one-shot vector, rewrite and model consent, rewrite fallback, duplicate submit, read-only retry, stale result and unmount isolation.');
 })().catch(error=>{console.error(error.stack);process.exitCode=1;});

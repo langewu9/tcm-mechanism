@@ -32,15 +32,15 @@ class ResearchAssistantError(ValueError):
     """Safe validation or model configuration error for the research assistant."""
 
 
-def _case_retrieval_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False) -> dict:
+def _case_retrieval_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False, use_vector=False) -> dict:
     from apps.case_rag.services import CaseCorpusUnavailable, build_case_snapshot
     try:
-        return build_case_snapshot(question, case_ids, category, rewrite_query=rewrite_query, assistant=True)
+        return build_case_snapshot(question, case_ids, category, rewrite_query=rewrite_query, assistant=True, use_vector=use_vector)
     except CaseCorpusUnavailable as exc:
         raise ResearchAssistantError(str(exc)) from exc
 
 
-def build_evidence_snapshot(entity_ids: list[int], question: str = "", case_ids=None, category="", *, rewrite_query=False) -> tuple[dict, list[int]]:
+def build_evidence_snapshot(entity_ids: list[int], question: str = "", case_ids=None, category="", *, rewrite_query=False, use_vector=False) -> tuple[dict, list[int]]:
     unique_ids = list(dict.fromkeys(entity_ids))
     if len(unique_ids) > MAX_ASSISTANT_ENTITIES:
         raise ResearchAssistantError(f"最多只能选择 {MAX_ASSISTANT_ENTITIES} 个知识实体。")
@@ -110,7 +110,7 @@ def build_evidence_snapshot(entity_ids: list[int], question: str = "", case_ids=
             "sourceRecordId": relation.source_record_id,
         })
 
-    case_corpus = _case_retrieval_snapshot(question, case_ids, category, rewrite_query=rewrite_query)
+    case_corpus = _case_retrieval_snapshot(question, case_ids, category, rewrite_query=rewrite_query, use_vector=use_vector)
     return {
         "entities": entity_rows,
         "relations": relation_data,
@@ -128,7 +128,7 @@ def _bounded_model_evidence(question: str, evidence: dict) -> tuple[dict, bool]:
         "cases": [],
         "caseCorpus": {
             key: value for key, value in (evidence.get("caseCorpus") or {}).items()
-            if key not in {"checksumSha256"}
+            if key not in {"checksumSha256", "vectorCandidateIds"}
         },
         "truncated": bool(evidence.get("truncated")),
         "algorithmVersion": evidence.get("algorithmVersion"),
@@ -312,7 +312,9 @@ def run_research_assistant(task: AnalysisTask) -> dict:
         result["uncertainties"] = ["未能从原文核实所有同诊条件。本次没有调用模型。"]
         return result
     if not parameters.get("useModel"):
-        if (evidence.get("caseCorpus") or {}).get("queryRewrite"):
+        if ((evidence.get("caseCorpus") or {}).get("vectorRetrieval") or {}).get("status") == "applied":
+            result["uncertainties"] = ["向量相似仅用于补充候选，不代表原案符合所有条件。本次未请求模型整理原案。"]
+        elif (evidence.get("caseCorpus") or {}).get("queryRewrite"):
             result["uncertainties"] = ["本次未请求模型整理原案；口语改写只使用本次问题。"]
         else:
             result["uncertainties"] = ["本次只检索本地知识目录与医案库，没有调用生成式模型。"]

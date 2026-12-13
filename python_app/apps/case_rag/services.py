@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from django.db import OperationalError, ProgrammingError
 from django.db.models import Case, Count, IntegerField, Q, Value, When
-from . import visit_matching
+from . import vector_search, visit_matching
 from .models import CaseCorpusDocument, RagCorpusRelease
 
 CORPUS_SLUG = "curated-tcm-cases"
@@ -197,16 +197,16 @@ def serialize_document(document, *, terms=(), detail=False):
     return result
 
 
-def _merge_retrieval_order(original, supplemental):
+def _merge_retrieval_order(*rankings):
     """Apply the evaluated reciprocal-rank fusion, keeping original ties first."""
     scores = {}
-    for ranking in (original, supplemental):
+    for ranking in rankings:
         for rank, record_id in enumerate(ranking, 1):
             scores[record_id] = scores.get(record_id, 0.0) + 1 / (10 + rank)
     return sorted(scores, key=scores.__getitem__, reverse=True)
 
 
-def _assistant_record(document, terms, *, selected):
+def _assistant_record(document, terms, *, selected, vector_only=False):
     record = serialize_document(document, terms=terms, detail=True)
     stage = (document.structured_data or {}).get("诊次")
     if isinstance(stage, str) and 0 < len(stage.strip()) <= 16:
@@ -225,6 +225,8 @@ def _assistant_record(document, terms, *, selected):
         budget -= len(key) + len(clinical[key])
     record["clinicalFeatures"] = clinical
     record["selected"] = selected
+    if vector_only:
+        record["vectorOnly"] = True
     return record
 
 
@@ -233,6 +235,47 @@ def _rewrite_matches(release, added_terms):
     return ranked_documents(
         release, expanded, CaseCorpusDocument.Category.FIBROSIS_TEST, infer_category=True
     )[0]
+
+
+def _vector_scope(release, category, question):
+    """Validate every external ID against local records and the chosen scope."""
+    rows = CaseCorpusDocument.objects.using("case_rag").filter(release=release)
+    if category:
+        return rows.filter(category=category)
+    explicit = [name for name, pattern in visit_matching.SCOPES.items() if re.search(pattern, question)]
+    if explicit:
+        if "fibrosis_test" in explicit:
+            return rows.filter(category="fibrosis_test")
+        if "pulmonary" in explicit:
+            explicit.append("fibrosis_test")
+        return rows.filter(category__in=explicit)
+    inferred = query_domain(question)
+    if inferred:
+        scopes = [inferred, "general"] + (["fibrosis_test"] if inferred == "pulmonary" else [])
+        return rows.filter(category__in=scopes)
+    return rows
+
+
+def _vector_candidates(release, category, question, ids):
+    allowed = set(_vector_scope(release, category, question).filter(pk__in=ids).values_list("pk", flat=True))
+    return [pk for pk in ids if pk in allowed]
+
+
+def _vector_only(ids, query, extra):
+    unique = set(ids)
+    if unique:
+        unique.difference_update(query.filter(pk__in=ids).values_list("pk", flat=True))
+        if extra is not None:
+            unique.difference_update(extra.filter(pk__in=ids).values_list("pk", flat=True))
+    return unique
+
+
+def _fusion_pool(query, extra, vector_ids, selected):
+    rankings = [list(rows.exclude(pk__in=selected).values_list("pk", flat=True)[:20])
+                for rows in (query, extra) if rows is not None]
+    if vector_ids:
+        rankings.append([pk for pk in vector_ids if pk not in selected])
+    return _merge_retrieval_order(*rankings)
 
 
 def _verified_window(release, policy, selected_ids, page=1, pinned=()):
@@ -337,6 +380,7 @@ def assistant_case_page(parameters: dict, page: int) -> dict:
 
     query, terms = ranked_documents(release, question, category, infer_category=True)
     head = []
+    extra = None
     tail = [query.exclude(pk__in=pinned)]
     rewrite = corpus.get("queryRewrite") or {}
     if not isinstance(rewrite, dict):
@@ -348,20 +392,23 @@ def assistant_case_page(parameters: dict, page: int) -> dict:
             raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
         terms = list(dict.fromkeys([*added, *terms]))[:24]
         extra = _rewrite_matches(release, added)
-        # Reproduce the original 20+20 fusion pool, not a new pool per page.
-        # Beyond it, retain baseline rank then supplemental-only rank. The SQL
-        # exclusion keeps the full union distinct without fetching all its IDs.
+    # Replay the original, bounded ID pool only. A model/index upgrade
+    # must never cause new records or a different order on a subsequent page.
+    vector_ids = corpus.get("vectorCandidateIds", [])
+    if not vector_search.valid_ids(vector_ids):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    if vector_ids and (len(set(vector_ids)) != len(vector_ids)
+                       or _vector_candidates(release, category, question, vector_ids) != vector_ids):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    vector_only = _vector_only(vector_ids, query, extra)
+    if extra is not None or vector_ids:
         selected = [row["id"] for row in first if row.get("selected")]
-        merged = _merge_retrieval_order(*(
-            list(rows.exclude(pk__in=selected).values_list("pk", flat=True)[:20])
-            for rows in (query, extra)
-        ))
+        merged = _fusion_pool(query, extra, vector_ids, selected)
         head = [pk for pk in merged if pk not in pinned]
         skip = pinned + head
-        tail = [
-            query.exclude(pk__in=skip),
-            extra.exclude(pk__in=skip).exclude(pk__in=query.order_by().values("pk")),
-        ]
+        tail = [query.exclude(pk__in=skip)]
+        if extra is not None:
+            tail.append(extra.exclude(pk__in=skip).exclude(pk__in=query.order_by().values("pk")))
 
     counts = [rows.count() for rows in tail]
     count = len(first) + len(head) + sum(counts)
@@ -380,13 +427,15 @@ def assistant_case_page(parameters: dict, page: int) -> dict:
         found = CaseCorpusDocument.objects.using("case_rag").filter(release=release).select_related("release").in_bulk(ids)
         if len(found) != len(ids):
             raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
-        results = [_assistant_record(found[pk], terms, selected=False) for pk in ids]
+        results = [_assistant_record(found[pk], terms, selected=False, vector_only=pk in vector_only) for pk in ids]
     return {"page": page, "pageSize": ASSISTANT_PAGE_SIZE, "count": count, "results": results}
 
 
-def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False, assistant=False) -> dict:
+def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False, assistant=False, use_vector=False) -> dict:
     release = active_release()
     result = {**corpus_summary(release), "matchedCount": 0, "browsableCount": 0, "truncated": False, "documents": []}
+    if assistant and use_vector:
+        result["vectorRetrieval"] = {"status": "not_needed" if release else "unavailable"}
     if not release:
         if rewrite_query:
             result["queryRewrite"] = {"status": "unavailable"}
@@ -440,12 +489,6 @@ def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_qu
                 supplemental_ids = list(supplemental.exclude(pk__in=ids).values_list("pk", flat=True)[:20])
                 if supplemental_ids:
                     extra = supplemental
-                    primary_ids = list(baseline.values_list("pk", flat=True)[:20])
-                    fused = _merge_retrieval_order(primary_ids, supplemental_ids)[:remaining]
-                    found = CaseCorpusDocument.objects.using("case_rag").filter(
-                        release=release, pk__in=fused
-                    ).select_related("release").in_bulk()
-                    documents = selected + [found[item] for item in fused if item in found]
                     terms = list(dict.fromkeys([*added_terms, *terms]))[:24]
                     # Count the whole union, not just the candidate pool.
                     result["matchedCount"] += supplemental.exclude(
@@ -454,13 +497,37 @@ def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_qu
                 else:
                     rewrite = {"status": "no_matches", "terms": added_terms}
             result["queryRewrite"] = rewrite
-    if extra is None:
+    vector_ids = []
+    if assistant and use_vector and remaining and vector_search.semantic_question(question):
+        proposed = vector_search.search(question, release)
+        if proposed is None:
+            result["vectorRetrieval"] = {"status": "unavailable"}
+        else:
+            ranked_ids, partial = proposed
+            vector_ids = [pk for pk in _vector_candidates(release, category, question, ranked_ids) if pk not in ids]
+    vector_only = _vector_only(vector_ids, query, extra)
+    if vector_ids:
+        result["vectorRetrieval"] = {"status": "applied", "addedCount": len(vector_only)}
+        if partial:
+            result["vectorRetrieval"]["partial"] = True
+        result["vectorCandidateIds"] = vector_ids
+        result["matchedCount"] += len(vector_only)
+    if extra is not None or vector_ids:
+        fused = _fusion_pool(query, extra, vector_ids, ids)[:remaining]
+        found = CaseCorpusDocument.objects.using("case_rag").filter(
+            release=release, pk__in=fused
+        ).select_related("release").in_bulk()
+        documents = selected + [found[item] for item in fused if item in found]
+    else:
         documents = selected + list(baseline.select_related("release")[:remaining])
-    result["documents"] = [_assistant_record(doc, terms, selected=doc.pk in ids) for doc in documents]
+    result["documents"] = [
+        _assistant_record(doc, terms, selected=doc.pk in ids, vector_only=doc.pk in vector_only) for doc in documents
+    ]
     displayed = [document.pk for document in documents]
     matched_ids = set(query.filter(pk__in=displayed).values_list("pk", flat=True))
     if extra is not None:
         matched_ids.update(extra.filter(pk__in=displayed).values_list("pk", flat=True))
+    matched_ids.update(vector_only.intersection(displayed))
     result["truncated"] = result["matchedCount"] > len(matched_ids)
     # Hand-picked references outside the query also occupy a page slot.
     result["browsableCount"] = result["matchedCount"] + len(displayed) - len(matched_ids)
