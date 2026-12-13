@@ -1,3 +1,5 @@
+import { clinicalKinds } from "./caseClinicalEntities";
+
 export type LayoutNode = { id: string; type: string; label: string };
 export type LayoutEdge = {
   id: string;
@@ -37,14 +39,7 @@ const MARGIN_Y = 85;
 
 // Fixed left-to-right entity blocks: 病 → 症 → 证 → 治 → 方 → 药.
 // Layout coordinates only change; entities, relations, directions stay untouched.
-const TYPE_COLUMN_GROUPS: string[][] = [
-  ["western_diagnosis", "tcm_diagnosis"],
-  ["symptom", "tongue", "pulse"],
-  ["syndrome"],
-  ["treatment"],
-  ["prescription", "formula"],
-  ["herb"],
-];
+const TYPE_COLUMN_GROUPS = clinicalKinds.map(kind => kind.types);
 const MAX_ROWS_PER_TYPE_COLUMN = 24;
 
 function assignTypeLayers(nodes: LayoutNode[], edges: LayoutEdge[]) {

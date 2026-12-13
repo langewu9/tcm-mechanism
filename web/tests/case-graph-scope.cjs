@@ -14,6 +14,23 @@ function load(file, api = {}) {
 }
 
 const { clinicalRowsForScope } = load("components/caseClinicalScope.ts");
+const { clinicalKinds, isClinicalEntity, kindByType } = load("components/caseClinicalEntities.ts");
+assert.deepEqual(clinicalKinds.map(group => group.label), ["病名", "症状", "证型", "治法", "方剂", "药物"]);
+assert.equal(new Set(clinicalKinds.map(group => group.color)).size, 6);
+assert.equal(kindByType.get("formula"), kindByType.get("prescription"));
+assert.equal(kindByType.get("western_diagnosis"), kindByType.get("tcm_diagnosis"));
+for (const type of ["case", "visit", "tongue", "pulse", "unknown"]) {
+  assert.equal(isClinicalEntity({ type, label: "示例" }), false);
+}
+for (const label of ["舌质暗", "苔白", "舌苔薄黄", "舌淡红", "脉弦细"]) {
+  assert.equal(isClinicalEntity({ type: "symptom", label }), false);
+}
+assert.equal(isClinicalEntity(undefined), false);
+for (const label of ["咳嗽", "气促", "舌痛", "脉搏加快"]) {
+  assert.equal(isClinicalEntity({ type: "symptom", label }), true);
+}
+assert.equal(isClinicalEntity({ type: "herb", label: "白花蛇舌草" }), true);
+
 const first = { mode: "visit", key: "visit:1" };
 const second = { mode: "visit", key: "visit:2" };
 const basis = { visitId: first.key, type: "basis", source: "s", target: "a" };

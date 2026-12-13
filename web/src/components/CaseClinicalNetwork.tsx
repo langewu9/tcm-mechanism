@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clinicalRowsForScope, type ClinicalScope } from "./caseClinicalScope";
+import { clinicalKinds, isClinicalEntity, kindByType } from "./caseClinicalEntities";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import type { CaseKnowledgeGraph, ClinicalGraphEdge } from "../api/case-visualization";
@@ -15,18 +16,6 @@ import {
   type RoutedEdge,
 } from "./caseNetworkLayout";
 
-const kinds: Record<string, { label: string; color: string }> = {
-  western_diagnosis: { label: "病名", color: "#275590" },
-  tcm_diagnosis: { label: "病名", color: "#275590" },
-  syndrome: { label: "证型", color: "#744a96" },
-  symptom: { label: "症状／体征", color: "#9e4867" },
-  tongue: { label: "症状／体征", color: "#9e4867" },
-  pulse: { label: "症状／体征", color: "#9e4867" },
-  treatment: { label: "治法", color: "#946514" },
-  prescription: { label: "诊次处方", color: "#58667c" },
-  formula: { label: "方剂", color: "#b8492d" },
-  herb: { label: "药物", color: "#167ca8" },
-};
 const relationColors: Record<string, string> = {
   differentiation: "#6f4a91",
   manifestation: "#b35b45",
@@ -106,7 +95,7 @@ function NodeTooltip({ id, preview, groups, visitTitle, relatedTitle }: {
   relatedTitle: (id: string) => string;
 }) {
   const { node, anchor } = preview;
-  const kind = kinds[node.type];
+  const kind = kindByType.get(node.type);
   const card = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = card.current;
@@ -222,7 +211,7 @@ export function CaseClinicalNetwork({
     setEntitySearchError("");
     const timer = window.setTimeout(() => {
       getCaseGraphPage<CaseGraphNode>(taskId, "nodes", { mode: "index", query: query.trim(), entitiesOnly: true, limit: 500 })
-        .then(page => { if (active) setEntitySearchResults(page.results); })
+        .then(page => { if (active) setEntitySearchResults(page.results.filter(isClinicalEntity)); })
         .catch(() => { if (active) setEntitySearchError("实体搜索失败，请重试。"); })
         .finally(() => { if (active) setEntitySearchLoading(false); });
     }, 140);
@@ -304,7 +293,7 @@ export function CaseClinicalNetwork({
   }, [mode, scopeKey, onScopeChange]);
   const scopeRows = useMemo(() =>
     clinicalRowsForScope(graph.clinicalEdges ?? [], mode, scopeKey, loadedScope)
-      .filter(edge => nodes.has(edge.source) && nodes.has(edge.target)),
+      .filter(edge => isClinicalEntity(nodes.get(edge.source)) && isClinicalEntity(nodes.get(edge.target))),
   [graph.clinicalEdges, mode, scopeKey, loadedScope, nodes]);
   const relationTypes = useMemo(() => [...new Map(scopeRows.map(edge => [edge.type, relationLabel(edge)]))]
     .sort((left, right) => left[1].localeCompare(right[1], "zh-CN")), [scopeRows]);
@@ -347,10 +336,10 @@ export function CaseClinicalNetwork({
 
   const activeEdge = filteredGroups.find(edge => edge.id === selectedEdge);
   const activeNode = nodes.get(selectedNode);
-  const visibleKinds = useMemo(() => [...new Map(layoutNodes.flatMap(node => {
-    const kind = kinds[node.type];
-    return kind ? [[kind.label, { key: node.type, ...kind }] as const] : [];
-  })).values()], [layoutNodes]);
+  const visibleKinds = useMemo(() => {
+    const types = new Set(layoutNodes.map(node => node.type));
+    return clinicalKinds.filter(kind => kind.types.some(type => types.has(type)));
+  }, [layoutNodes]);
   const visibleRelations = useMemo(() => [...new Map(filteredGroups.map(edge => [edge.type, {
     key: edge.type,
     label: edge.label,
@@ -480,20 +469,20 @@ export function CaseClinicalNetwork({
         <button type="button" aria-pressed={mode === "visit"} onClick={() => { setMode("visit"); resetFilters(); }}>按诊次</button>
       </div>
       {mode === "entity" ? <>
-        <label className="form-label">搜索实体<input className="field" type="search" value={query} placeholder="输入病名、证型、方剂、处方或中药"
+        <label className="form-label">搜索实体<input className="field" type="search" value={query} placeholder="病名、证型、症状、治法、方剂或药物"
           onChange={event => { setQuery(event.target.value); setEntitySearchResults([]); setEntity(undefined); resetFilters(); }} /></label>
         <label className="form-label">中心实体<select className="field" value={root} onChange={event => { setEntity(nodes.get(event.target.value)); resetFilters(); }}>
           {entitySearchLoading && <option value="">正在搜索实体…</option>}
           {!entitySearchLoading && !matches.length && <option value="">没有匹配实体</option>}
           {matches.slice(0, 150).concat(matches.findIndex(node => node.id === root) >= 150 ? matches.filter(node => node.id === root) : []).map(node =>
-            <option key={node.id} value={node.id}>{kinds[node.type]?.label ?? node.typeLabel} · {node.label}</option>)}
+            <option key={node.id} value={node.id}>{kindByType.get(node.type)?.label ?? node.typeLabel} · {node.label}</option>)}
         </select></label>
       </> : <label className="form-label">病例与诊次<select className="field" value={currentVisit} onChange={event => openVisit(event.target.value)}>
         {visitIndexLoading && <option value="">正在读取病例诊次…</option>}
         {visitIndex.map(node => <option key={node.id} value={node.id}>{visitTitle(node.id)}</option>)}
       </select></label>}
       <label className="form-label">关系类型<select className="field" value={relation} onChange={event => { setRelation(event.target.value); resetSelection(); setListLimit(30); }}>
-        <option value="">全部原始关系</option>
+        <option value="">全部可见关系</option>
         {relationTypes.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
       </select></label>
     </div>
@@ -525,7 +514,7 @@ export function CaseClinicalNetwork({
       <div className="case-clinical-bar">
         <div className="case-clinical-legend" aria-label="实体与关系类别">
           <div>
-            {visibleKinds.map(kind => <span key={kind.key}><i style={{ background: kind.color }} />{kind.label}</span>)}
+            {visibleKinds.map(kind => <span key={kind.label}><i style={{ background: kind.color }} />{kind.label}</span>)}
             {addedHerbs.size > 0 && <span><i className="case-clinical-addition-key" />{mode === "visit" ? "加用药物" : "有加用记录"}</span>}
           </div>
           <div>
@@ -582,7 +571,7 @@ export function CaseClinicalNetwork({
           {layoutNodes.map(node => {
             const point = layout.points.get(node.id)!;
             const source = nodes.get(node.id)!;
-            const kind = kinds[node.type];
+            const kind = kindByType.get(node.type);
             const dose = node.type === "herb" ? inlineDose(node.id) : "";
             // Keep long or multiple doses intact in the hover card and evidence panel.
             const doseCaption = dose.includes(" / ") || dose.length > 7 ? "查看剂量" : dose;

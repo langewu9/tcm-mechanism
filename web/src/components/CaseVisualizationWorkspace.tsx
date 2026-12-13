@@ -76,8 +76,8 @@ const methodGuides: Record<Analysis, { title: string; introduction: string; prin
   },
   relations: {
     title: "医案实体关系网络",
-    introduction: "以单条病例诊次或一个病、证、方、药实体为中心，展开同一诊次中的上下文。",
-    principle: "图谱保留抽取到的实体、关系类型、方向和拓扑。布局根据当前关系动态计算节点位置与连线路径，尽量减少交叉、节点碰撞和文字遮挡。",
+    introduction: "按诊次或中心实体查看病、证、症、治、方、药六类实体之间的关系。",
+    principle: "方剂和本诊实际处方共用一种颜色，处方用药与方剂组成分别标注。完整图谱保留所有原始记录，可导出核对。",
     steps: ["选择参考医案库分类或个人医案。", "选择具体病例诊次，或选择中心实体查看其直接关系。", "点击节点查看关联，点击关系核对病例、诊次与原文。"],
     interpretation: "同诊登记用于查阅原始记录，不能单独用于判断疗效或加药理由。",
   },
@@ -263,8 +263,8 @@ function CaseResultWorkspace({ task }: { task: AnalysisTask }) {
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Metric label="病例组" value={number(result.caseCount)} />
             <Metric label="纳入诊次" value={number(result.includedVisitCount)} />
-            <Metric label="实体" value={number(result.entityCount)} />
-            <Metric label="实体关联" value={number(result.relationshipCount)} />
+            <Metric label="完整图谱节点" value={number(result.entityCount)} />
+            <Metric label="完整图谱关系" value={number(result.relationshipCount)} />
           </div>
           <div className="case-graph-download flex justify-end">
             <button className="btn btn-secondary" type="button" onClick={() => {
