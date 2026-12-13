@@ -18,7 +18,7 @@ export function CaseLibraryPage() {
     return <GraphReference key={searchParams.toString()} taskId={Number(graphTask)} visitId={visit ?? ""} />;
   }
   const record = (searchParams.get("record") ?? "").slice(0, 160);
-  return <section className="case-library-page"><div className="page-heading"><div className="page-heading-copy"><h1 className="page-title">医案库</h1></div><Link to="/assistant" className="btn btn-secondary">医案检索与问答</Link></div>
+  return <section className="case-library-page"><div className="page-heading"><div className="page-heading-copy"><h1 className="page-title">医案库</h1></div><Link to="/assistant?assistantView=research" className="btn btn-secondary">医案检索与问答</Link></div>
     <SubviewTabs value={view} onChange={setView} label="医案工作区" keepMounted={false} views={[
       { key: "reference", label: "参考医案库", content: <ReferenceCaseLibrary key={record} initialQuery={record} /> },
       { key: "personal", label: "我的医案", content: <CasesPage embedded /> },
@@ -137,7 +137,7 @@ function ReferenceCaseContent({ detail, showSource = false, allowAssistant = tru
   return <>
     <div className="panel-header"><div><h2 className="section-title-sm">{detail.title}</h2><p className="section-help">{detail.categoryLabel} · {detail.recordStatus}</p></div></div>
     <div className="case-library-detail-body">
-      {allowAssistant && <Link className="btn btn-primary" to="/assistant" state={{ draftQuestion: `请整理这份${detail.categoryLabel}参考医案的症状、证型与方药记录，并注明原文依据和不确定性。`, referenceCases: [{ id: detail.id, title: detail.title }] }}>用于科研助手</Link>}
+      {allowAssistant && <Link className="btn btn-primary" to="/assistant?assistantView=research" state={{ draftQuestion: `请整理这份${detail.categoryLabel}参考医案的症状、证型与方药记录，并注明原文依据和不确定性。`, referenceCases: [{ id: detail.id, title: detail.title }] }}>用于远志助手</Link>}
       <dl className="case-reference-fields">{Object.entries(detail.clinicalFeatures).map(([field, value]) => <div key={field} className={value.length > 100 ? "case-reference-wide" : undefined}><dt>{field}</dt><dd>{value}</dd></div>)}</dl>
       <details className="case-reference-original" open={showSource || undefined}><summary>原始医案文本</summary><p className="case-reference-text">{detail.originalText || "该工作表未提供原始正文，以上为原表结构化字段。"}</p></details>
       <details className="case-reference-original" open={showSource || undefined}><summary>出处与来源版本</summary><dl className="case-reference-fields"><div><dt>出处</dt><dd>{detail.source || "原表未提供出处"}</dd></div><div><dt>来源医生</dt><dd>{detail.sourceDoctor || "未登记"}</dd></div><div><dt>文献标识 / 链接</dt><dd>{detail.sourceLink || "未登记"}</dd></div><div><dt>工作簿</dt><dd>{detail.workbookName}</dd></div><div><dt>工作表 / 编号</dt><dd>{detail.sourceSheet} / {detail.caseId}</dd></div><div><dt>版本</dt><dd>{detail.sourceVersion}</dd></div><div><dt>记录校验值</dt><dd><code>{detail.contentSha256}</code></dd></div></dl></details>

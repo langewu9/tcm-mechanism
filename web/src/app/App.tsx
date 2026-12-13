@@ -13,7 +13,7 @@ const ProteomicsPage = lazy(() => import("../pages/ProteomicsPage").then((module
 const SourcesPage = lazy(() => import("../pages/SourcesPage").then((module) => ({ default: module.SourcesPage })));
 const NetworkPharmacologyPage = lazy(() => import("../pages/NetworkPharmacologyPage").then((module) => ({ default: module.NetworkPharmacologyPage })));
 const KnowledgeExplorerPage = lazy(() => import("../pages/KnowledgeExplorerPage").then((module) => ({ default: module.KnowledgeExplorerPage })));
-const ResearchAssistantPage = lazy(() => import("../pages/ResearchAssistantPage").then((module) => ({ default: module.ResearchAssistantPage })));
+const AssistantWorkspacePage = lazy(() => import("../pages/AssistantWorkspacePage").then((module) => ({ default: module.AssistantWorkspacePage })));
 const DashboardPage = lazy(() => import("../pages/DashboardPage").then((module) => ({ default: module.DashboardPage })));
 const AdminOverviewPage = lazy(() => import("../pages/AdminOverviewPage").then((module) => ({ default: module.AdminOverviewPage })));
 const IntelligentAnalysisPage = lazy(() => import("../pages/IntelligentAnalysisPage").then((module) => ({ default: module.IntelligentAnalysisPage })));
@@ -33,7 +33,7 @@ export function App() {
       <Route path="/network-pharmacology" element={<NetworkPharmacologyPage />} />
       <Route path="/visualization" element={<NetworkPharmacologyPage />} />
       <Route path="/research" element={<KnowledgeExplorerPage />} />
-      <Route path="/assistant" element={<ResearchAssistantPage />} />
+      <Route path="/assistant" element={<AssistantWorkspacePage />} />
       <Route path="/analysis" element={<IntelligentAnalysisPage />} />
       <Route path="/admin" element={<AdminOverviewPage />} />
       <Route path="/admin/sources" element={<SourcesPage />} />

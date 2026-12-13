@@ -163,7 +163,7 @@ export function ResearchAssistantPage() {
 
   return <>
 
-      <div className="page-heading"><div className="page-heading-copy"><h1 className="page-title">科研助手</h1><p className="page-description">选择本地数据，查询相关研究问题。</p></div><Link to="/research" className="btn btn-secondary"><Search size={16} />浏览知识目录</Link></div>
+      <div className="page-heading"><div className="page-heading-copy"><h1 className="page-title">远志助手 · 正式检索</h1><p className="page-description">选择本地数据，查询相关研究问题。</p></div><div className="workspace-actions"><Link to="/assistant" className="btn btn-secondary">返回助手演示</Link><Link to="/research" className="btn btn-secondary"><Search size={16} />浏览知识目录</Link></div></div>
       {error && <div className="notice-error workspace-notice" role="alert">{error}</div>}
       {restoring && <p className="notice-info workspace-notice" role="status">正在读取最近的助手任务…</p>}
       {restoreError && <div className="notice-error workspace-notice" role="alert"><p>最近任务读取失败：{restoreError}</p><button className="btn btn-secondary" type="button" disabled={restoring || busy} onClick={() => setRestoreAttempt((value) => value + 1)}>重新读取历史任务</button></div>}

@@ -19,7 +19,7 @@ const taskRoutes: Record<DashboardTask["task_type"], string> = {
   case_link: "/cases",
   network: "/network-pharmacology",
   visualization: "/proteomics",
-  research_assistant: "/assistant",
+  research_assistant: "/assistant?assistantView=research",
   text_analysis: "/analysis",
 };
 
