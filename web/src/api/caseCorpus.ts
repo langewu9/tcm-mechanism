@@ -12,6 +12,7 @@ export type ReferenceCase = {
   id: number; refId: string; caseId: string; category: CaseCategory; categoryLabel: string; title: string;
   clinicalFeatures: Record<string, string>; source: string; sourceLink: string; sourceDoctor: string;
   sourceSheet: string; sourceVersion: string; recordStatus: string; originalExcerpt: string;
+  matchEvidence?: { term: string; quote: string }[];
   originalText?: string; structuredData?: Record<string, string | null>; workbookName?: string; visitStage?: string;
   contentSha256?: string; sourceChecksumSha256?: string; selected?: boolean;
 };

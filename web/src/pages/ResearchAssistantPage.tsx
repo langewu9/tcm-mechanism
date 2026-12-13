@@ -41,6 +41,14 @@ type AssistantResult = {
     caseCorpus?: CaseCorpusSummary & {
       matchedCount: number;
       browsableCount?: number;
+      matchPolicy?: {
+        version: 1;
+        mode: "same_visit" | "keyword" | "needs_clarification";
+        requiredTerms: string[];
+        categories?: string[];
+        candidateCount: number;
+        excludedSelectedCount: number;
+      };
       truncated: boolean;
       queryRewrite?: { status: keyof typeof rewriteLabels; terms?: string[] };
     };
@@ -191,7 +199,7 @@ export function ResearchAssistantPage() {
 
   function fillExample() {
     setCaseCategory("fibrosis_test");
-    setQuestion("肺纤维化医案中，同时提到“干咳”和“气短”的记录有哪些？请摘录其中一诊的原文依据。");
+    setQuestion("肺纤维化医案中，同一诊次同时出现“干咳”和“气短”的记录有哪些？请摘录其中一诊的原文依据。");
     clearConsent();
   }
 
@@ -240,6 +248,14 @@ export function ResearchAssistantPage() {
   // pages are transient, read-only views and never replace the task snapshot.
   const snapshotCases = result?.evidence?.cases ?? [];
   const caseCorpus = result?.evidence?.caseCorpus;
+  // Never infer strict matching from the wording of a restored question.
+  const policy = caseCorpus?.matchPolicy?.version === 1 ? caseCorpus.matchPolicy : undefined;
+  const sameVisit = policy?.mode === "same_visit" && Array.isArray(policy.requiredTerms)
+    && policy.requiredTerms.length > 0 && policy.requiredTerms.every(term => typeof term === "string" && term.trim())
+    ? policy : undefined;
+  const needsClarification = policy?.mode === "needs_clarification";
+  const searchedCategories = caseCorpus?.categories?.filter(item => sameVisit?.categories?.includes(item.key))
+    .map(item => item.label).join("、");
   const browse = caseBrowse?.taskId === task?.id ? caseBrowse : null;
   const page = browse?.page ?? 1;
   const pageFailure = browse?.failure;
@@ -256,6 +272,17 @@ export function ResearchAssistantPage() {
     ?? (page === 1 ? snapshotCases.find(record => citedEvidence.has(record.refId)) : undefined)
     ?? caseRecords[0];
   const selectedQuote = activeRecord && selection?.key === referenceKey(activeRecord) ? selection?.quote : undefined;
+
+  // One original passage may support several terms. Only display saved,
+  // verbatim evidence for the currently selected visit, never a reconstruction.
+  const matchQuotes = new Map<string, string[]>();
+  if (sameVisit && Array.isArray(activeRecord?.matchEvidence)) {
+    for (const item of activeRecord.matchEvidence) {
+      if (!sameVisit.requiredTerms.includes(item?.term) || typeof item.quote !== "string" || !item.quote.trim()) continue;
+      const terms = matchQuotes.get(item.quote) ?? [];
+      if (!terms.includes(item.term)) matchQuotes.set(item.quote, [...terms, item.term]);
+    }
+  }
 
   function showSnapshot() {
     cancelPageRequest();
@@ -385,6 +412,24 @@ export function ResearchAssistantPage() {
             {result && <div className={activeRecord ? "assistant-review-grid" : undefined}>
               <div className="assistant-review-summary">
                 {activeRecord && <h3 className="section-title-sm" ref={answerHeading} tabIndex={-1}>回答与证据</h3>}
+                {caseCorpus?.available && (needsClarification ? <p className="notice-info">
+                  请核对医案范围，并明确需要同时出现的症状。例如：同一诊次同时出现“干咳”和“气短”。修改后重新检索。
+                </p> : sameVisit ? <>
+                  <h3 className="section-title-sm">同诊次同时满足 · {caseCorpus.matchedCount} 条</h3>
+                  <p className="section-help">
+                    <strong>同诊条件：{sameVisit.requiredTerms.join("、")}。</strong>
+                    {searchedCategories && "范围：" + searchedCategories + "。"}
+                    核验前候选 {sameVisit.candidateCount} 条。按原文保守筛选，排除否认、存疑及他人描述，可能漏检。
+                    {sameVisit.excludedSelectedCount > 0 && "已排除不符合条件的手选医案 " + sameVisit.excludedSelectedCount + " 条。"}
+                  </p>
+                </> : <>
+                  <h3 className="section-title-sm">关键词候选 · {caseCorpus.matchedCount} 条</h3>
+                  <p className="section-help">
+                    按诊次计，未核实是否同时满足所有条件，可能包含否定描述。
+                    {snapshotCases.some(record => record.selected) && "手动选择的医案保留在第 1 页。"}
+                  </p>
+                  {!policy && <p className="notice-info">这是旧版检索结果。若要按同一诊次筛选，请写明需要同时出现的症状后重新检索。</p>}
+                </>)}
                 {result.answer && <>
                   <h3 className="section-title-sm">{direct ? "原案直接摘录" : result.answerMode === "verbatim" ? "仲景 1.5B · 证据摘录" : "模型回答"}</h3>
                   {result.answerMode === "verbatim" ? result.answer.split("\n").map((line, index) => {
@@ -409,11 +454,10 @@ export function ResearchAssistantPage() {
                   {result.evidence?.caseCorpus?.available === false ? "医案库不可用，未转换问题。" : rewriteLabels[rewrite.status]}
                   {rewrite.terms?.length ? ` 检索词：${rewrite.terms.join("、")}` : ""}
                 </p>}
-                {!result.answer && <p className="section-help">检索完成，以下为本次参考记录。</p>}
                 {result.uncertainties?.map((item, index) => <p className="notice-info" key={index}>{item}</p>)}
-                {caseCorpus && (caseCorpus.available ? <p className="section-help">关键词命中 {caseCorpus.matchedCount} 条，按记录计，可能包含复诊或否定描述。{snapshotCases.some(record => record.selected) && "手动选择的医案保留在第 1 页。"}</p> : <p className="notice-info">参考医案库暂不可用，本次仅展示知识目录记录。</p>)}
+                {caseCorpus?.available === false && <p className="notice-info">参考医案库暂不可用，本次仅展示知识目录记录。</p>}
                 {result.evidence?.truncated && !caseCorpus?.truncated && <p className="notice-info">目录关系超过本次展示上限，仅展示部分记录。</p>}
-                <h3 className="section-title-sm">参考医案 · 本页 {caseRecords.length} 条</h3>
+                {caseRecords.length > 0 && <h3 className="section-title-sm">参考医案 · 本页 {caseRecords.length} 条</h3>}
                 {showPager && <p className="section-help">每页 {CASE_PAGE_SIZE} 条。后续页仅供查阅，不改变回答和引用。</p>}
                 {caseRecords.length ? <ul className="assistant-review-choices" id="assistant-case-list" aria-busy={Boolean(browse?.loading)}>
                   {caseRecords.map(record => <li key={referenceKey(record)}>
@@ -424,7 +468,9 @@ export function ResearchAssistantPage() {
                       {page === 1 && citedEvidence.has(record.refId) && <span className="status-badge assistant-cited">已引用</span>}
                     </button>
                   </li>)}
-                </ul> : <p className="section-help">没有命中参考医案，可以更换症状、证型或分类。</p>}
+                </ul> : !needsClarification && caseCorpus?.available !== false && <p className="section-help">
+                  {sameVisit ? "暂无足够原文依据确认同诊次同时满足全部条件。" : "没有找到参考医案，可以更换症状、证型或分类。"}
+                </p>}
                 {showPager && <nav className="assistant-case-pager" aria-label="参考医案分页">
                   <button className="btn btn-secondary" type="button" aria-controls="assistant-case-list"
                     disabled={page === 1 || Boolean(browse?.loading)} onClick={() => void loadCasePage(page - 1)}>上一页</button>
@@ -444,6 +490,14 @@ export function ResearchAssistantPage() {
                 <p className="section-help">原案对照 · {page === 1 ? "本次任务保存的证据" : `第 ${page} 页补充医案，非原回答引用`}</p>
                 <h3 className="section-title-sm assistant-review-source-heading" ref={referenceHeading} tabIndex={-1}>{activeRecord.title}</h3>
                 {activeRecord.visitStage && activeRecord.visitStage !== activeRecord.title && <p className="section-help">诊次：{activeRecord.visitStage}</p>}
+                {matchQuotes.size > 0 && <>
+                  <h4 className="section-title-sm">同诊次原文依据</h4>
+                  <dl className="case-reference-fields" aria-label="同诊次原文依据">
+                    {Array.from(matchQuotes, ([quote, terms]) => <div className="case-reference-wide" key={quote}>
+                      <dt>{terms.join("、")}</dt><dd>{quote}</dd>
+                    </div>)}
+                  </dl>
+                </>}
                 {activeRecord.originalExcerpt && <label className="assistant-entity-toggle">
                   <input type="checkbox" name="sourceColors" checked={showSourceColors}
                     onChange={event => setShowSourceColors(event.target.checked)} />

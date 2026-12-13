@@ -201,6 +201,155 @@ class CaseCorpusTests(APITestCase):
         with self.assertRaises(CaseCorpusUnavailable):
             build_case_snapshot("咳嗽", [999999])
 
+    STRICT_QUESTION = "检索咳嗽伴咳痰的肺系医案，查看症状、证型与方药原文依据。"
+
+    @patch("apps.core.tasks.run_research_assistant_task.apply_async")
+    @patch("apps.core.services.query_rewrite.rewrite_query_terms")
+    def test_assistant_same_visit_filters_before_paging_and_preserves_sources(self, rewrite, enqueue):
+        self.authenticate()
+        bad = []
+        for i, text in enumerate((
+            "主诉：咳嗽，无咳痰。", "否认咳嗽，咳痰。", "患者咳嗽伴咳痰（－）。", "主诉：咳嗽，疑似咳痰。",
+            "初诊：咳嗽。\n二诊：咳痰。", "患者咳嗽。另案患者咳痰。", "主诉：咳嗽。\n既往史：咳痰。",
+            "患者咳嗽，母亲有咳痰。", "家属有咳嗽伴咳痰。", "肺系疾病患者常见咳嗽伴咳痰。",
+            "处方：咳嗽伴咳痰。", "咳嗽。\n咳痰。", "主诉：咳嗽伴咳痰，否认咳痰。",
+            "症状：是否咳嗽、咳痰。", "主诉：本病表现为咳嗽伴咳痰。", "主诉：咳嗽。次日诉咳痰。",
+            "主诉：咳嗽伴咳痰者可服药。", "主诉：家中有人咳嗽伴咳痰。", "主诉：咳嗽\n主诉：咳痰",
+        )):
+            bad.append(self.make_document(f"early-{i:02}", text=text))
+        outside = self.make_document("outside", "general", text="主诉：咳嗽伴咳痰。")
+        misleading = self.make_document("tags-only", text="主诉：仅咳嗽。")
+        misleading.search_text = "标签：咳嗽、咳痰"
+        misleading.structured_data = {"主诉": "咳嗽、咳痰"}
+        misleading.save(using="case_rag")
+        hits = [self.make_document(f"strict-{i}", text="主诉：咳嗽伴咳痰，无发热。") for i in range(8)]
+        hits.append(self.make_document("strict-alias", text="患者咳嗽，咳白痰。"))
+        visit = self.make_document("strict-visit", "fibrosis_test", text="诊次：二诊\n主诉：咳嗽\n现病史：仍有咳痰。")
+        visit.structured_data = {"诊次": "二诊", "主诉": "咳嗽", "现病史": "仍有咳痰。"}
+        visit.save(using="case_rag")
+        hits.append(visit)
+        response = self.client.post(reverse("research-assistant"), {
+            "question": self.STRICT_QUESTION, "entityIds": [], "rewriteQuery": True,
+            "caseIds": [bad[0].pk, outside.pk, hits[6].pk],
+        }, format="json")
+        self.assertEqual(response.status_code, 202, response.data)
+        task = AnalysisTask.objects.get(pk=response.data["id"])
+        saved = task.input_parameters["evidenceSnapshot"]
+        corpus = saved["caseCorpus"]
+        policy = corpus["matchPolicy"]
+        self.assertEqual(policy["mode"], "same_visit")
+        self.assertEqual(policy["requiredTerms"], ["咳嗽", "咳痰"])
+        self.assertEqual(policy["categories"], ["pulmonary", "fibrosis_test"])
+        self.assertEqual(policy["excludedSelectedCount"], 2)
+        self.assertGreater(policy["candidateCount"], 10)
+        self.assertEqual((corpus["matchedCount"], corpus["browsableCount"]), (10, 10))
+        self.assertEqual(saved["cases"][0]["id"], hits[6].pk)
+        self.assertTrue(saved["cases"][0]["selected"])
+        self.assertNotIn("证型", saved["cases"][0]["clinicalFeatures"])
+        task.status = AnalysisTask.Status.SUCCEEDED
+        task.result = run_research_assistant(task)
+        task.save(update_fields=["status", "result"])
+        url = reverse("research-assistant-cases", args=[task.pk])
+        with patch("apps.case_rag.visit_matching.plan", side_effect=AssertionError("Do not re-plan a saved query")):
+            pages = [self.client.get(url, {"page": number}).data for number in (1, 2, 3, 4)]
+            self.assertEqual(pages[1], self.client.get(url, {"page": 2}).data)
+        self.assertEqual(pages[0]["results"], saved["cases"])
+        self.assertEqual([len(page["results"]) for page in pages], [4, 4, 2, 0])
+        self.assertTrue(all(page["count"] == 10 for page in pages))
+        records = [record for page in pages for record in page["results"]]
+        self.assertCountEqual([row["id"] for row in records], [row.pk for row in hits])
+        for row in records:
+            self.assertEqual([proof["term"] for proof in row["matchEvidence"]], ["咳嗽", "咳痰"])
+            self.assertTrue(all(proof["quote"] in row["originalExcerpt"] for proof in row["matchEvidence"]))
+            self.assertNotIn("originalText", row)
+        self.assertEqual(build_case_snapshot(self.STRICT_QUESTION, category="pulmonary", assistant=True)["matchedCount"], 9)
+        enqueue.assert_called_once()
+        rewrite.assert_not_called()
+
+    def test_explicit_visit_headings_and_literal_symptom_variants(self):
+        examples = [
+            ("pulmonary", "肺系｜初诊主诉：白天咳嗽，晨起咯白痰。"),
+            ("fibrosis_test", "肺纤维化专题｜复诊症状：咳嗽持续，伴咳痰；方剂未录。"),
+            ("pulmonary", "肺系|二诊主诉：咳嗽伴咯黄痰。"),
+            ("stroke", "中风｜初诊主诉：一侧手脚无力，嘴角歪斜。"),
+            ("stomach", "脾胃系｜初诊症状：胃脘作痛，伴反酸。"),
+        ]
+        hits = [self.make_document(f"label-{index}", category, text=text)
+                for index, (category, text) in enumerate(examples)]
+        for index, text in enumerate((
+            "肺系｜初诊主诉：咳嗽，痰白。", "肺系｜复诊症状：咳嗽，否认咯黄痰。",
+            "陪诊人｜初诊主诉：咳嗽，咯白痰。", "肺系｜初诊主诉：咳嗽。二诊症状：咯白痰。",
+            "肺系｜初诊主诉：嗓子发痒，晨起有痰。", "肺系｜既往史：咳嗽伴咳痰。",
+        )):
+            self.make_document(f"nonmatch-{index}", text=text)
+        for question, expected in (
+            (self.STRICT_QUESTION, hits[:3]),
+            ("在中风医案里找同一次同时出现一侧手脚无力和嘴角歪斜的记录。", hits[3:4]),
+            ("找脾胃系医案中同一诊次同时有胃痛和反酸的记录。", hits[4:]),
+        ):
+            with self.subTest(question=question):
+                snap = build_case_snapshot(question, assistant=True)
+                self.assertEqual(snap["matchPolicy"]["mode"], "same_visit")
+                self.assertCountEqual([row["id"] for row in snap["documents"]], [row.pk for row in expected])
+                for row in snap["documents"]:
+                    self.assertTrue(all(item["quote"] in row["originalExcerpt"] for item in row["matchEvidence"]))
+
+    def test_strict_requests_generalise_without_requiring_unreported_evidence_fields(self):
+        stroke = self.make_document("stroke-pair", "stroke", text="主诉：偏瘫，伴有失语。")
+        self.make_document("stroke-neg", "stroke", text="主诉：偏瘫，无失语。")
+        stomach = self.make_document("stomach-pair", "stomach", text="")
+        stomach.structured_data = {"中医信息采集-主诉": "胃痛", "中医信息采集-刻下症": "反酸"}
+        stomach.search_text = "胃痛\n反酸"
+        stomach.save(using="case_rag")
+        self.make_document("stomach-other", "stomach", text="现病史：其母胃痛伴反酸。")
+        lung = self.make_document("lung-pair", text="患者干咳，活动后气短。")
+        for question, target in (
+            ("查找同时出现偏瘫、失语的中风医案", stroke),
+            ("检索偏瘫伴有失语的脑系病例，列出方药原文。", stroke),
+            ("胃痛伴反酸的脾胃系医案", stomach),
+            ("同一诊次同时出现“干咳”和“气短”", lung),
+        ):
+            with self.subTest(question=question):
+                snap = build_case_snapshot(question, assistant=True)
+                self.assertEqual(snap["matchPolicy"]["mode"], "same_visit")
+                self.assertEqual([row["id"] for row in snap["documents"]], [target.pk])
+                self.assertEqual(len(snap["documents"][0]["matchEvidence"]), 2)
+
+    @patch("apps.core.services.research_assistant._validated_model_text")
+    @patch("apps.core.services.query_rewrite.rewrite_query_terms")
+    def test_unsupported_or_empty_strict_requests_never_trigger_model(self, rewrite, model):
+        for question, category, mode in (
+            (self.STRICT_QUESTION, "stroke", "needs_clarification"),
+            ("肺纤维化咳嗽伴咳痰或胸痛", "fibrosis_test", "needs_clarification"),
+            ("肺纤维化同时提到“干咳”和“气短”", "fibrosis_test", "same_visit"),
+        ):
+            task, _ = self._assistant_page_task(question, category, rewrite=True)
+            result = run_research_assistant(task)
+            self.assertEqual(result["evidence"]["caseCorpus"]["matchPolicy"]["mode"], mode)
+            self.assertEqual(result["evidence"]["cases"], [])
+            self.assertTrue(result["uncertainties"])
+        rewrite.assert_not_called()
+        model.assert_not_called()
+
+    def test_old_keyword_snapshots_and_standalone_browsing_are_not_reinterpreted(self):
+        self.authenticate()
+        rows = [self.make_document(f"legacy-{i}", text="患者咳嗽，无咳痰。") for i in range(7)]
+        legacy = build_case_snapshot(self.STRICT_QUESTION, category="pulmonary")
+        self.assertNotIn("matchPolicy", legacy)
+        evidence = {"cases": legacy.pop("documents"), "caseCorpus": legacy}
+        task = AnalysisTask.objects.create(
+            owner=self.user, task_type="research_assistant", status="succeeded",
+            input_parameters={"question": self.STRICT_QUESTION, "caseCategory": "pulmonary", "evidenceSnapshot": evidence},
+        )
+        url = reverse("research-assistant-cases", args=[task.pk])
+        self.assertEqual(self.client.get(url).data["results"], evidence["cases"])
+        self.assertEqual(self.client.get(url, {"page": 2}).data["count"], legacy["browsableCount"])
+        self.assertGreaterEqual(self.client.get(reverse("case-corpus-list"), {"q": "咳痰"}).data["count"], len(rows))
+        for question in ("咳嗽或咳痰", "请整理这份肺系参考医案的症状、证型与方药记录。"):
+            snap = build_case_snapshot(question, assistant=True)
+            self.assertEqual(snap["matchPolicy"]["mode"], "keyword")
+            self.assertTrue(snap["documents"])
+
     def _assistant_page_task(self, question="干咳", category="pulmonary", ids=(), *, rewrite=False):
         evidence, _ = build_evidence_snapshot([], question, list(ids), category, rewrite_query=rewrite)
         task = AnalysisTask.objects.create(

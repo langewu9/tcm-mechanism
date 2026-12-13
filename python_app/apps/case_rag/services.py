@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from django.db import OperationalError, ProgrammingError
 from django.db.models import Case, Count, IntegerField, Q, Value, When
+from . import visit_matching
 from .models import CaseCorpusDocument, RagCorpusRelease
 
 CORPUS_SLUG = "curated-tcm-cases"
@@ -147,6 +148,10 @@ def ranked_documents(release, question="", category="", *, infer_category=False)
             terms = list(dict.fromkeys(required + terms))[:18]
     if not terms:
         return query.none(), terms
+    return _rank_terms(query, terms, scoped=scoped), terms
+
+
+def _rank_terms(query, terms, *, scoped):
     condition = Q()
     score = Value(0, output_field=IntegerField())
     for term in terms:
@@ -156,7 +161,7 @@ def ranked_documents(release, question="", category="", *, infer_category=False)
         condition |= hit
         score += Case(When(hit, then=Value(3 + min(len(term), 8))), default=Value(0), output_field=IntegerField())
     # Rank the complete matching set before slicing; late records must remain eligible.
-    return query.filter(condition).annotate(relevance_score=score).order_by("-relevance_score", "source_record_id"), terms
+    return query.filter(condition).annotate(relevance_score=score).order_by("-relevance_score", "source_record_id")
 
 
 def excerpt(text, terms, limit=1100):
@@ -230,6 +235,76 @@ def _rewrite_matches(release, added_terms):
     )[0]
 
 
+def _verified_window(release, policy, selected_ids, page=1, pinned=()):
+    """Scan ranked eligible rows once, retaining only the requested window and up to four pins."""
+    required = policy.get("requiredTerms")
+    categories = policy.get("categories")
+    if (not isinstance(required, list) or not 2 <= len(required) <= 6
+            or not all(isinstance(t, str) and re.fullmatch(r"[\u3400-\u9fff]{2,10}", t) for t in required)
+            or not isinstance(categories, list)
+            or not all(isinstance(key, str) and key in CATEGORIES for key in categories)):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    query = CaseCorpusDocument.objects.using("case_rag").filter(release=release)
+    if categories:
+        query = query.filter(category__in=categories)
+    terms = []
+    for term in required:
+        condition = Q()
+        for word in visit_matching.variants(term):
+            condition |= Q(original_text__icontains=word) | Q(search_text__icontains=word)
+            terms.append(word)
+        query = query.filter(condition)
+    query = _rank_terms(query, terms, scoped=False)
+    # The current release is immutable. Re-run the same deterministic test
+    # on each page instead of saving all IDs or passing them to the model.
+    matched = candidates = 0
+    offset = max(0, page - 2) * ASSISTANT_PAGE_SIZE
+    selected, window = {}, []
+    rows = query.values_list("pk", "original_text", "structured_data")
+    for pk, text, fields in rows.iterator(chunk_size=100):
+        candidates += 1
+        proof = visit_matching.verify(text, fields, required)
+        if not proof:
+            continue
+        matched += 1
+        if pk in pinned:
+            continue
+        if pk in selected_ids:
+            selected[pk] = proof
+        elif offset:
+            offset -= 1
+        elif len(window) < ASSISTANT_PAGE_SIZE:
+            window.append((pk, proof))
+
+    ordered = [(pk, selected[pk]) for pk in selected_ids if pk in selected] + window
+    picked = ordered[:ASSISTANT_PAGE_SIZE]
+    found = CaseCorpusDocument.objects.using("case_rag").filter(release=release).select_related("release").in_bulk(
+        [pk for pk, _ in picked]
+    )
+    if len(found) != len(picked):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    records = []
+    for pk, proof in picked:
+        record = _assistant_record(found[pk], terms, selected=pk in selected)
+        record["matchEvidence"] = proof
+        records.append(record)
+    return records, matched, candidates, len(selected_ids) - len(selected)
+
+
+def _verified_page(release, corpus, first, pinned, page):
+    policy = corpus["matchPolicy"]
+    count = corpus.get("matchedCount")
+    if type(count) is not int or count < 0 or len(first) != min(count, ASSISTANT_PAGE_SIZE):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    records = first if page == 1 else []
+    if 1 < page and (page - 1) * ASSISTANT_PAGE_SIZE < count:
+        records, total, _, _ = _verified_window(release, policy, (), page, pinned)
+        expected = min(ASSISTANT_PAGE_SIZE, count - (page - 1) * ASSISTANT_PAGE_SIZE)
+        if count != total or expected != len(records):
+            raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    return {"page": page, "pageSize": ASSISTANT_PAGE_SIZE, "count": count, "results": records}
+
+
 def assistant_case_page(parameters: dict, page: int) -> dict:
     """Page an immutable task query without refreshing its evidence or contacting a model."""
     snapshot = parameters.get("evidenceSnapshot") if isinstance(parameters, dict) else None
@@ -248,6 +323,17 @@ def assistant_case_page(parameters: dict, page: int) -> dict:
     pinned = [row.get("id") for row in first if isinstance(row, dict)]
     if any(type(pk) is not int or pk <= 0 for pk in pinned) or len(set(pinned)) != len(first):
         raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+
+    # A missing policy denotes an older keyword task. Never reinterpret its
+    # saved question under newer, stricter semantics on a later page.
+    policy = corpus.get("matchPolicy")
+    if policy is not None:
+        if not isinstance(policy, dict) or policy.get("version") != visit_matching.VERSION:
+            raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+        if policy.get("mode") in {"same_visit", "needs_clarification"}:
+            return _verified_page(release, corpus, first, pinned, page)
+        if policy.get("mode") != "keyword":
+            raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
 
     query, terms = ranked_documents(release, question, category, infer_category=True)
     head = []
@@ -298,7 +384,7 @@ def assistant_case_page(parameters: dict, page: int) -> dict:
     return {"page": page, "pageSize": ASSISTANT_PAGE_SIZE, "count": count, "results": results}
 
 
-def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False) -> dict:
+def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False, assistant=False) -> dict:
     release = active_release()
     result = {**corpus_summary(release), "matchedCount": 0, "browsableCount": 0, "truncated": False, "documents": []}
     if not release:
@@ -313,6 +399,21 @@ def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_qu
         raise CaseCorpusUnavailable("所选参考医案已不属于当前版本，请回到医案库重新选择。")
     if not str(question).strip() and not ids:
         return result
+    # Standalone case-library browsing and personal case linking keep their
+    # original keyword semantics. Only new assistant requests opt into a policy.
+    if assistant:
+        policy = visit_matching.plan(question, category, query_domain(question))
+        result["matchPolicy"] = policy
+        if policy["mode"] != "keyword":
+            if rewrite_query:
+                result["queryRewrite"] = {"status": "not_needed"}
+            if policy["mode"] == "needs_clarification":
+                policy["excludedSelectedCount"] = len(ids)
+                return result
+            records, count, candidates, excluded = _verified_window(release, policy, ids)
+            policy.update(candidateCount=candidates, excludedSelectedCount=excluded)
+            result.update(documents=records, matchedCount=count, browsableCount=count, truncated=count > len(records))
+            return result
     query, terms = ranked_documents(release, question, category, infer_category=True)
     result["matchedCount"] = query.count()
     selected.sort(key=lambda document: ids.index(document.pk))
@@ -363,4 +464,6 @@ def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_qu
     result["truncated"] = result["matchedCount"] > len(matched_ids)
     # Hand-picked references outside the query also occupy a page slot.
     result["browsableCount"] = result["matchedCount"] + len(displayed) - len(matched_ids)
+    if assistant:
+        policy["candidateCount"] = result["matchedCount"]
     return result

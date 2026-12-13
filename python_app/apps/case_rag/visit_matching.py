@@ -1,0 +1,203 @@
+"""Versioned, extractive verification of explicit same-visit symptom requests.
+
+No summarisation, stemming or fuzzy similarity. Search fields only find
+candidates; a mention must survive the checks in its own source context.
+"""
+import re
+
+VERSION = 1
+# Specific aliases only. A generic cough, a sputum colour, or a diagnosis
+# does not imply expectoration. Matched quotations always retain the wording.
+ALIASES = {
+    "胃痛": ("胃脘痛", "胃脘作痛"),
+    "胃脘痛": ("胃脘作痛",),
+    "咳痰": ("咯痰", "咯白痰", "咯黄痰", "咳白痰", "咳黄痰", "咳黏痰", "咳粘痰", "咳吐白痰", "咳吐黄痰"),
+}
+SCOPES = {
+    "fibrosis_test": r"肺(?:间质)?纤维化|(?i:\bIPF\b)",
+    "pulmonary": r"肺系|呼吸系统",
+    "stroke": r"脑系|中风|脑卒中|卒中",
+    "stomach": r"脾胃系?|消化系统|胃病|胃系",
+    "pharyngitis": r"咽喉病|咽炎",
+    "general": r"综合医案",
+}
+_REQUEST = re.compile(r"同一(?:次(?:就诊)?|诊次|就诊)|同时(?:出现|提到|记录|具有|存在|伴有?|有|包含|见|具备)|并?伴(?:有|随)?")
+_QUOTED = re.compile(r'“[^“”\n]+”|"[^"\n]+"|「[^「」\n]+」|『[^『』\n]+』')
+_DISPLAY = re.compile(
+    r"[。！？；;?!\n]|[，,]\s*(?:请|并|再|同时)?(?:查看|核对|展示|列出|给出|摘录|注明|显示|提供|返回|分析|整理)"
+)
+_SUFFIX = re.compile(r"的(?:相关)?(?:[\u3400-\u9fff]{0,10})?(?:医案|病案|病例|记录|诊次|患者)|(?:医案|病例|记录)有哪些")
+_INTRO = re.compile(
+    r"^(?:请问?|帮我|查询|寻找|检索|查找|找出|筛选|搜索|查|找|其中|主诉为?|临床表现为?|有|存在|出现|表现为|见|"
+    r"同一(?:次(?:就诊)?|诊次|就诊)|同时|伴有|提到|记录|包含|症状|具有|具备|"
+    r"患者|病人|参考|相关|疾病|医案|病例|病案|中|里|的|在|[，,：:\s])+"
+)
+_LIST = re.compile(r"\s*(?:并?伴(?:有|随)?|以及|和|与|及|、|，|,)\s*|\s+")
+_NON_SYMPTOM = re.compile(r"病名|症状|证型|证候|方药|方剂|处方|治法|证据|原文|病案|病例|医案|记录|药物|依据")
+_UNCLEAR = re.compile(r"或|否认|排除|疑似|可能|不伴|并无|未见|无[症咳痰]|初诊|复诊|[一二三四五六七八九十\d]+诊(?!次)")
+
+
+def plan(question, category, inferred):
+    """Parse only the filter, not a second instruction to display other fields."""
+    policy = {"version": VERSION, "mode": "keyword", "requiredTerms": [],
+              "candidateCount": 0, "excludedSelectedCount": 0}
+    clause = _DISPLAY.split(question, 1)[0].strip()
+    quoted = list(_QUOTED.finditer(clause))
+    explicit = _REQUEST.search(clause)
+    if re.search(r"常伴|伴(?:有|随)?(?:哪些|什么|何种|哪种)|同时(?:展示|列出|查看|整理)", clause):
+        return policy
+    if not explicit and (len(quoted) < 2 or "或" in clause):
+        return policy
+    # A request to display several fields is not a symptom condition.
+    if not explicit and _NON_SYMPTOM.search("".join(match[0] for match in quoted)):
+        return policy
+    if (explicit and not quoted and "伴" not in clause
+            and _NON_SYMPTOM.search(clause[explicit.end():].split("的")[0])):
+        return policy
+
+    policy["mode"] = "needs_clarification"
+    if _UNCLEAR.search(clause):
+        return policy
+    scopes = [key for key, pattern in SCOPES.items() if re.search(pattern, clause)]
+    if len(scopes) > 1:
+        if set(scopes) != {"pulmonary", "fibrosis_test"}:
+            return policy
+        scopes = ["fibrosis_test"]
+    if scopes == ["pulmonary"]:
+        scopes.append("fibrosis_test")
+    if category and scopes and category not in scopes:
+        return policy
+    if category:
+        scopes = [category]
+    elif not scopes and inferred:
+        scopes = [inferred, "general"] + (["fibrosis_test"] if inferred == "pulmonary" else [])
+
+    condition = _SUFFIX.split(clause, 1)[0].strip()
+    for pattern in SCOPES.values():
+        condition = re.sub(pattern, "", condition)
+    condition = _INTRO.sub("", condition).strip()
+    words = []
+    for item in _LIST.split(condition):
+        token = item[1:-1].strip() if _QUOTED.fullmatch(item) else item
+        if (not re.fullmatch(r"[\u3400-\u9fff]{2,10}", token) or _NON_SYMPTOM.search(token)
+                or re.search(r"^(?:不|无|未|有|非|否)|并且|或者|但是|至少|同时|[的了]", token)):
+            return policy
+        words.append(token)
+    words = list(dict.fromkeys(words))
+    if not 2 <= len(words) <= 6 or any(a in b for a in words for b in words if a != b):
+        return policy
+    policy.update(mode="same_visit", requiredTerms=words, categories=scopes)
+    return policy
+
+
+def variants(term):
+    return (term, *ALIASES.get(term, ()))
+
+
+# Imported clinical fields are names from the original workbooks. Never use
+# search_text, tags, provenance, diagnoses, titles, or a generated answer as proof.
+_CURRENT_FIELDS = {
+    "主诉", "主诉症状", "主要症状体征", "刻下症", "症状", "临床表现", "中医信息采集-主诉", "中医信息采集-刻下症",
+}
+_NARRATIVE_FIELDS = {"现病史", "病程及现病史", "中医信息采集-现病史", "本诊记录"}
+_VISIT = re.compile(r"(?:初|首|复|再|末|第?[一二三四五六七八九十\d]+(?:次就)?)诊(?!断|疗|次)")
+_MIXED = re.compile(r"前诊|上诊|下诊|另诊|上次|下次|前次|次日|翌日|后来|随后|随访|复查|出院后|再入院|另案|病例[一二三\d]|[数几\d一二三四五六七八九十]+(?:天|日|周|月)后")
+_OTHER = re.compile(
+    r"家属|家族|家人|家中|亲属|同住|配偶|他人|旁人|陪诊|陪同|父|母|兄弟|姐妹|妻|丈夫|儿子|女儿|同事|他患者|"
+    r"本病|该病|常见|常伴|常有|多有|多见|多伴|通常|常表现|可有|可见|可伴|可出现|可表现|表现包括|症状包括|典型表现|"
+    r"例如|举例|医嘱|科普|建议|假如|如果|若|一旦|请问|能否|是否|有无|用于|治宜|主治|治疗|预防|者可|者应|指南|用药"
+)
+_UNSUPPORTED = re.compile(
+    r"否认|否定|没有|并非|无(?!力)|未|不(?!振|佳|稳|清|利|适|畅|寐|眠)|阴性|排除|除外|消失|消退|已愈|已止|已除|痊愈|已解|"
+    r"疑|考虑|可能|提示|待查|待诊|待排|待定|待明确|倾向|或|既往|曾|过去|此前|原先|原有|平素|史|[?？…]|\.{3}|[（(]\s*[-－−]\s*[）)]"
+)
+_HEAD = re.compile(r"^\s*(?:【([^】]{1,24})】|([^，,。；;：:]{1,24})[：:])")
+_BREAK = re.compile(r"[\r\n]+|[，,。；;](?=\s*(?:【|[^，,。；;：:\r\n]{1,24}[：:]))")
+_PATIENT = re.compile(r"患者|病人|患儿|自诉|主诉|现症|刻下|本次就诊|入院时|就诊时|今诉|现有")
+_CONNECTORS = re.compile(r"(?:并?伴(?:有|随)?|以及|和|与|及|有|见|出现|反复|持续|活动后|[一二三四五六七八九十\d]+(?:天|周|个?月|年)|[，,、\s])+")
+_MAX_QUOTE = 160
+
+
+_DOMAIN_HEADER = re.compile(
+    r"^(?:肺系(?:疾病)?|肺(?:间质)?纤维化(?:专题)?|脑系|中风|脑卒中|卒中|神经内科|"
+    r"脾胃系?|胃病|胃系|消化系(?:统)?|咽喉病|咽炎|综合)\s*[｜|]\s*"
+)
+
+
+def _source_label(label):
+    # Strip only known sheet/visit decorations of a current symptom label.
+    # An arbitrary prefix such as 家属、既往史 or 科普 never becomes a complaint.
+    clean = _DOMAIN_HEADER.sub("", label)
+    visit = _VISIT.match(clean)
+    if visit:
+        clean = clean[visit.end():].lstrip(" ｜|")
+    return clean if clean in _CURRENT_FIELDS else label
+
+
+def _source_units(text, fields):
+    """Yield only source-backed current symptoms, never join separate prose visits."""
+    if not text.strip():
+        # Some structured-only sheets have no 原始医案文本 column.
+        for key, value in fields.items():
+            if key in _CURRENT_FIELDS and isinstance(value, str) and value.strip():
+                yield value.strip(), key
+        return
+    for line in _BREAK.split(text):
+        match = _HEAD.match(line)
+        key = _source_label((match[1] or match[2]).strip()) if match else ""
+        if key and key not in _CURRENT_FIELDS | _NARRATIVE_FIELDS and not _VISIT.fullmatch(key):
+            continue
+        content = line[match.end():] if match else line
+        for sentence in re.split(r"[。；;！!]", content):
+            if sentence.strip():
+                yield sentence.strip(), key
+
+
+def verify(text, fields, required):
+    """Return short, verbatim, positive source spans or abstain for the record."""
+    fields = fields if isinstance(fields, dict) else {}
+    stage = str(fields.get("诊次") or "").strip()
+    if stage and not _VISIT.fullmatch(stage):
+        return None
+    visits = _VISIT.findall(text)
+    if len(visits) > 1 or (stage and visits and stage != visits[0]) or _MIXED.search(text):
+        return None
+    labelled = set()
+    attributed = {}
+    standalone = []
+    for sentence, key in _source_units(text, fields):
+        if not any(word in sentence for term in required for word in variants(term)):
+            continue
+        if (_MIXED.search(sentence) or _OTHER.search(sentence) or (not text.strip() and _VISIT.search(sentence))
+                or re.search(r"上述|以上|均否认|均无", sentence)):
+            return None
+        if key and key in labelled and not stage:
+            # Multiple unnumbered entries under one label may be separate encounters.
+            return None
+        if key:
+            labelled.add(key)
+        # Do not reset negative scope at an enumeration comma. Only remove an
+        # unrelated trailing denial such as “，无发热” if it names no target.
+        pieces = re.split(r"(?=[，,](?:否认|无|未见|不伴|没有|疑似|既往))", sentence)
+        hits = {}
+        for piece in pieces:
+            present = [term for term in required if any(word in piece for word in variants(term))]
+            if not present:
+                continue
+            if _UNSUPPORTED.search(piece) or len(piece) > _MAX_QUOTE:
+                return None
+            for term in present:
+                source = {"term": term, "quote": piece.strip("，, ")}
+                if key and not text.strip():
+                    source["sourceField"] = key
+                hits.setdefault(term, source)
+        if key in _CURRENT_FIELDS or stage:
+            attributed.update(hits)
+        elif (_PATIENT.search(sentence) or _VISIT.fullmatch(key)
+              or not _CONNECTORS.sub("", re.sub("|".join(word for t in required for word in variants(t)), "", sentence))):
+            standalone.append(hits)
+    proofs = [attributed, *standalone]
+    for proof in proofs:
+        if all(term in proof for term in required):
+            return [proof[term] for term in required]
+    return None

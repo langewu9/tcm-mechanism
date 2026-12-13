@@ -35,7 +35,7 @@ class ResearchAssistantError(ValueError):
 def _case_retrieval_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False) -> dict:
     from apps.case_rag.services import CaseCorpusUnavailable, build_case_snapshot
     try:
-        return build_case_snapshot(question, case_ids, category, rewrite_query=rewrite_query)
+        return build_case_snapshot(question, case_ids, category, rewrite_query=rewrite_query, assistant=True)
     except CaseCorpusUnavailable as exc:
         raise ResearchAssistantError(str(exc)) from exc
 
@@ -304,6 +304,13 @@ def run_research_assistant(task: AnalysisTask) -> dict:
         "model": None,
         "completedAt": timezone.now().isoformat(),
     }
+    policy = (evidence.get("caseCorpus") or {}).get("matchPolicy") or {}
+    if policy.get("mode") == "needs_clarification":
+        result["uncertainties"] = ["请明确同一次就诊需要同时出现的症状和医案范围。本次没有调用模型。"]
+        return result
+    if policy.get("mode") == "same_visit" and not evidence.get("cases"):
+        result["uncertainties"] = ["未能从原文核实所有同诊条件。本次没有调用模型。"]
+        return result
     if not parameters.get("useModel"):
         if (evidence.get("caseCorpus") or {}).get("queryRewrite"):
             result["uncertainties"] = ["本次未请求模型整理原案；口语改写只使用本次问题。"]
