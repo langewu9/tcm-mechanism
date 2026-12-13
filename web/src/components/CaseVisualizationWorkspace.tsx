@@ -10,6 +10,7 @@ import { getAnalysisTask, type AnalysisTask, type AnalysisTaskSummary } from "..
 import { RAnalysisGallery } from "./RAnalysisGallery";
 import { CaseKnowledgeGraphView } from "./CaseKnowledgeGraph";
 import { CaseClinicalNetwork } from "./CaseClinicalNetwork";
+import type { ClinicalScope } from "./caseClinicalScope";
 import { SubviewTabs } from "./SubviewTabs";
 import { downloadText, encodeCsv } from "../utils/downloads";
 import "../styles/case-visualization.css";
@@ -199,7 +200,7 @@ function CaseResultWorkspace({ task }: { task: AnalysisTask }) {
   const hasCharts = !isGraph && Object.values(asRecord(result.charts)).some(chart =>
     Array.isArray(chart) ? chart.length > 0 : Object.values(asRecord(chart)).some(value => Array.isArray(value) ? value.length > 0 : Boolean(value)));
   const [view, setView] = useState(hasCharts && !isGraph ? "charts" : "details");
-  const [scoped, setScoped] = useState<ScopedGraph>(emptyScope);
+  const [scoped, setScoped] = useState<(ClinicalScope & { data: ScopedGraph }) | null>(null);
   const [graphLoading, setGraphLoading] = useState(false);
   const [graphError, setGraphError] = useState("");
   const scopeRequest = useRef(0);
@@ -209,7 +210,7 @@ function CaseResultWorkspace({ task }: { task: AnalysisTask }) {
     setView(hasCharts && !isGraph ? "charts" : "details");
     scopeRequest.current += 1;
     lastScope.current = null;
-    setScoped(emptyScope);
+    setScoped(null);
     setGraphLoading(false);
     setGraphError("");
   }, [hasCharts, isGraph, task.id]);
@@ -217,9 +218,11 @@ function CaseResultWorkspace({ task }: { task: AnalysisTask }) {
   // Loads only the relations of the selected visit or entity. A newer selection discards older responses.
   const loadScopedGraph = useCallback(async (mode: "visit" | "entity", key: string) => {
     const requestId = ++scopeRequest.current;
-    lastScope.current = { mode, key };
-    setGraphLoading(true);
+    lastScope.current = key ? { mode, key } : null;
+    setScoped(null);
     setGraphError("");
+    setGraphLoading(Boolean(key));
+    if (!key) return;
     try {
       const [edges, clinicalEdges] = await Promise.all([
         mode === "visit"
@@ -230,7 +233,7 @@ function CaseResultWorkspace({ task }: { task: AnalysisTask }) {
       if (requestId !== scopeRequest.current) return;
       const nodes = new Map<string, CaseGraphNode>();
       [...edges.nodes, ...clinicalEdges.nodes].forEach(node => nodes.set(node.id, node));
-      setScoped({ nodes: [...nodes.values()], edges: edges.results, clinicalEdges: clinicalEdges.results });
+      setScoped({ mode, key, data: { nodes: [...nodes.values()], edges: edges.results, clinicalEdges: clinicalEdges.results } });
     } catch {
       if (requestId === scopeRequest.current) setGraphError("所选范围的图谱关系加载失败，请重试。");
     } finally {
@@ -241,7 +244,7 @@ function CaseResultWorkspace({ task }: { task: AnalysisTask }) {
   const graph = useMemo<CaseKnowledgeGraph>(() => ({
     ...(asRecord(task.result) as unknown as CaseKnowledgeGraph),
     taskId: task.id,
-    ...scoped,
+    ...(scoped?.data ?? emptyScope),
   }), [scoped, task.id, task.result]);
 
   if (!hasCharts && !isGraph) return <AnalysisResults task={task} />;
@@ -286,7 +289,8 @@ function CaseResultWorkspace({ task }: { task: AnalysisTask }) {
               if (scope) void loadScopedGraph(scope.mode, scope.key);
             }}>重试加载</button>
           </div>}
-          <CaseClinicalNetwork key={task.id} graph={graph} taskId={task.id} loading={graphLoading} onScopeChange={loadScopedGraph} />
+          <CaseClinicalNetwork key={task.id} graph={graph} taskId={task.id} loadedScope={scoped}
+            scopePendingOrFailed={graphLoading || Boolean(graphError)} onScopeChange={loadScopedGraph} />
         </section>
         : <AnalysisResults task={task} />,
     },

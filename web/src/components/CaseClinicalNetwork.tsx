@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { clinicalRowsForScope, type ClinicalScope } from "./caseClinicalScope";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import type { CaseKnowledgeGraph, ClinicalGraphEdge } from "../api/case-visualization";
@@ -155,12 +156,14 @@ function NodeTooltip({ id, preview, groups, visitTitle, relatedTitle }: {
 export function CaseClinicalNetwork({
   graph,
   taskId,
-  loading = false,
+  loadedScope,
+  scopePendingOrFailed = false,
   onScopeChange,
 }: {
   graph: CaseKnowledgeGraph;
   taskId: number;
-  loading?: boolean;
+  loadedScope?: ClinicalScope | null;
+  scopePendingOrFailed?: boolean;
   onScopeChange?: (mode: "visit" | "entity", key: string) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -174,7 +177,7 @@ export function CaseClinicalNetwork({
   }, []);
   const [mode, setMode] = useState<"entity" | "visit">("visit");
   const [query, setQuery] = useState("");
-  const [entity, setEntity] = useState("");
+  const [entity, setEntity] = useState<CaseGraphNode>();
   const [visit, setVisit] = useState("");
   const [relation, setRelation] = useState("");
   const tooltipId = useId();
@@ -226,7 +229,7 @@ export function CaseClinicalNetwork({
     return () => { active = false; window.clearTimeout(timer); };
   }, [mode, query, taskId]);
 
-  const { nodes, visitRows, caseByVisit, visitByPrescription } = useMemo(() => {
+  const { nodes, caseByVisit, visitByPrescription } = useMemo(() => {
     const nodes = new Map([...entitySearchResults, ...graph.nodes, ...visitIndex].map(node => [node.id, node]));
     const caseByVisit = new Map<string, string>();
     const visitByPrescription = new Map<string, string>();
@@ -234,13 +237,7 @@ export function CaseClinicalNetwork({
       if (edge.type === "has_visit") caseByVisit.set(edge.target, edge.source);
       if (edge.type === "has_prescription") visitByPrescription.set(edge.target, edge.source);
     }
-    const visitRows = new Map<string, ClinicalGraphEdge[]>();
-    for (const edge of graph.clinicalEdges ?? []) {
-      if (!nodes.has(edge.source) || !nodes.has(edge.target)) continue;
-      if (!visitRows.has(edge.visitId)) visitRows.set(edge.visitId, []);
-      visitRows.get(edge.visitId)!.push(edge);
-    }
-    return { nodes, visitRows, caseByVisit, visitByPrescription };
+    return { nodes, caseByVisit, visitByPrescription };
   }, [entitySearchResults, graph, visitIndex]);
 
   const caseName = (visitId: string) => {
@@ -293,41 +290,26 @@ export function CaseClinicalNetwork({
   };
 
   // An entity chosen from a node ("以此实体为中心") stays selectable even when it is outside the search page.
-  const pinnedEntity = !query.trim() && entity && !entitySearchResults.some(node => node.id === entity) ? nodes.get(entity) : undefined;
+  const pinnedEntity = !query.trim() && entity && !entitySearchResults.some(node => node.id === entity.id) ? entity : undefined;
   const matches = pinnedEntity ? [pinnedEntity, ...entitySearchResults] : entitySearchResults;
-  const root = matches.find(node => node.id === entity)?.id ?? matches[0]?.id ?? "";
+  const root = matches.find(node => node.id === entity?.id)?.id ?? matches[0]?.id ?? "";
   const currentVisit = visitIndex.some(node => node.id === visit) ? visit : visitIndex[0]?.id ?? "";
   const visitDetails = nodes.get(currentVisit);
   const mappingReview = visitDetails?.syndromeTreatmentReview ?? [];
   const researchDisease = visitDetails?.researchDisease;
-  // Keep the latest callback in a ref so a parent re-render does not trigger another load.
-  const scopeChange = useRef(onScopeChange);
-  useEffect(() => { scopeChange.current = onScopeChange; });
   const scopeKey = mode === "visit" ? currentVisit : root;
   useEffect(() => {
-    if (scopeKey) scopeChange.current?.(mode, scopeKey);
-  }, [mode, scopeKey]);
-  const scopeRows = useMemo(() => mode === "entity"
-    ? (graph.clinicalEdges ?? []).filter(edge => edge.source === root || edge.target === root)
-    : visitRows.get(currentVisit) ?? [], [graph, mode, root, visitRows, currentVisit]);
-  const displayGroups = useMemo(() => {
-    const groups = groupEdges(scopeRows);
-    for (const edge of graph.clinicalEdges ?? []) {
-      if (edge.type !== "basis") continue;
-      if (mode === "entity" && edge.source !== root && edge.target !== root) continue;
-      const key = clinicalGroupKey(edge);
-      const group = groups.find(item => clinicalGroupKey(item) === key);
-      if (group) continue;
-      groups.push({ ...edge, rows: [edge] });
-    }
-    return groups;
-  }, [scopeRows, graph.clinicalEdges, mode, root]);
+    onScopeChange?.(mode, scopeKey);
+  }, [mode, scopeKey, onScopeChange]);
+  const scopeRows = useMemo(() =>
+    clinicalRowsForScope(graph.clinicalEdges ?? [], mode, scopeKey, loadedScope)
+      .filter(edge => nodes.has(edge.source) && nodes.has(edge.target)),
+  [graph.clinicalEdges, mode, scopeKey, loadedScope, nodes]);
   const relationTypes = useMemo(() => [...new Map(scopeRows.map(edge => [edge.type, relationLabel(edge)]))]
     .sort((left, right) => left[1].localeCompare(right[1], "zh-CN")), [scopeRows]);
-  const filteredRows = useMemo(() => displayGroups
-    .flatMap(group => group.rows)
-    .filter(edge => !relation || edge.type === relation), [displayGroups, relation]);
-  const filteredGroups = useMemo(() => groupEdges(filteredRows), [filteredRows]);
+  const filteredGroups = useMemo(() => groupEdges(
+    relation ? scopeRows.filter(edge => edge.type === relation) : scopeRows,
+  ), [scopeRows, relation]);
   const layoutNodes = useMemo<LayoutNode[]>(() => {
     const ids = new Set(filteredGroups.flatMap(edge => [edge.source, edge.target]));
     return [...ids].flatMap(id => {
@@ -498,8 +480,8 @@ export function CaseClinicalNetwork({
       </div>
       {mode === "entity" ? <>
         <label className="form-label">搜索实体<input className="field" type="search" value={query} placeholder="输入病名、证型、方剂、处方或中药"
-          onChange={event => { setQuery(event.target.value); resetFilters(); }} /></label>
-        <label className="form-label">中心实体<select className="field" value={root} onChange={event => { setEntity(event.target.value); resetFilters(); }}>
+          onChange={event => { setQuery(event.target.value); setEntitySearchResults([]); setEntity(undefined); resetFilters(); }} /></label>
+        <label className="form-label">中心实体<select className="field" value={root} onChange={event => { setEntity(nodes.get(event.target.value)); resetFilters(); }}>
           {entitySearchLoading && <option value="">正在搜索实体…</option>}
           {!entitySearchLoading && !matches.length && <option value="">没有匹配实体</option>}
           {matches.slice(0, 150).concat(matches.findIndex(node => node.id === root) >= 150 ? matches.filter(node => node.id === root) : []).map(node =>
@@ -677,11 +659,11 @@ export function CaseClinicalNetwork({
               <button className="case-clinical-source-btn" type="button" onClick={() => openVisit(row.visitId)}>{visitTitle(row.visitId)}</button>
               <span> · {row.properties.dose || "剂量未记录"}{row.properties.preparation ? ` · ${row.properties.preparation}` : ""}</span>
             </li>)}</ul></details>}
-          {activeNode.type === "prescription" && mode !== "visit" && visitRows.has(prescriptionVisit(activeNode.id)) &&
+          {activeNode.type === "prescription" && mode !== "visit" && scopeRows.some(edge => edge.visitId === prescriptionVisit(activeNode.id)) &&
             <button className="btn btn-secondary" type="button" onClick={() => openVisit(prescriptionVisit(activeNode.id))}>查看这一诊</button>}
           {activeNode.type !== "visit" && <button className="btn btn-secondary" type="button" onClick={() => {
             setQuery("");
-            setEntity(activeNode.id);
+            setEntity(activeNode);
             setMode("entity");
             resetFilters();
           }}>以此实体为中心</button>}
@@ -697,8 +679,8 @@ export function CaseClinicalNetwork({
         </button></li>)}</ul>
         {listLimit < filteredGroups.length && <button type="button" onClick={() => setListLimit(limit => limit + 30)}>显示更多关系</button>}
       </details>
-    </> : <p className="section-help" role="status">{loading || visitIndexLoading || entitySearchLoading
+    </> : scopePendingOrFailed ? null : <p className="section-help" role="status">{visitIndexLoading || (mode === "entity" && entitySearchLoading)
       ? "正在加载所选范围关系…"
-      : visitIndexError || entitySearchError || (mode === "entity" ? "该实体当前没有直接关系。" : "当前诊次没有可展示的结构化关系。")}</p>}
+      : visitIndexError || (mode === "entity" && entitySearchError) || (mode === "entity" ? "该实体当前没有直接关系。" : "当前诊次没有可展示的结构化关系。")}</p>}
   </section>;
 }

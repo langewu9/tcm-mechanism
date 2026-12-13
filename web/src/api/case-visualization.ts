@@ -143,6 +143,10 @@ export async function getAllCaseGraphPages<T>(
   let offset = 0;
   while (true) {
     const page = await getCaseGraphPage<T>(taskId, collection, { ...options, offset, limit: 500 });
+    if (page.taskId !== taskId || page.collection !== collection || page.offset !== offset
+      || page.mode !== (options.mode ?? "index") || (page.key ?? "") !== (options.key ?? "")) {
+      throw new Error("图谱分页与所选范围不一致。");
+    }
     results.push(...page.results);
     page.nodes.forEach(node => nodes.set(node.id, node));
     offset += page.results.length;
