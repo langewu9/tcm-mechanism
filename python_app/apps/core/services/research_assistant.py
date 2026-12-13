@@ -25,7 +25,7 @@ from .case_analysis import (
 logger = logging.getLogger(__name__)
 MAX_ASSISTANT_ENTITIES = 8
 MAX_ASSISTANT_RELATIONS = 80
-ASSISTANT_ALGORITHM_VERSION = "research-assistant-0.6"
+ASSISTANT_ALGORITHM_VERSION = "research-assistant-0.7"
 
 
 class ResearchAssistantError(ValueError):
@@ -193,8 +193,25 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
     model_evidence, evidence_truncated = _bounded_model_evidence(question, evidence)
     small_model = settings.ASSISTANT_MODEL_PROFILE == "zhongjing"
     if small_model:
-        from .zhongjing import checked_quote_ids, direct_quote, format_id_request, quote_candidates
-        choices = quote_candidates(question, model_evidence)
+        from .zhongjing import (
+            MAX_QUOTES, checked_quote_ids, direct_quote, format_id_request, quote_candidates,
+            verified_excerpt, verified_visit_groups,
+        )
+        groups = verified_visit_groups(question, evidence)
+        if groups is None:
+            choices = quote_candidates(question, model_evidence)
+        else:
+            # Only single passages proving every term are eligible for selection.
+            # When the terms are on separate lines, show the whole visit's proof
+            # together instead of letting a model select an incomplete subset.
+            allowed = {item["refId"] for item in model_evidence["cases"]}
+            single = [group[0] for group in groups if len(group) == 1 and group[0][1] in allowed]
+            choices = {f"Q{i}": item for i, item in enumerate(single, 1)}
+            if not choices and groups:
+                group = min(groups, key=len)
+                if len(group) <= MAX_QUOTES:
+                    reason = "separate_passages" if len(group) > 1 else "local_only"
+                    return {**verified_excerpt(group, reason), "modelEvidenceTruncated": evidence_truncated}, None
         # Do not turn an empty or ambiguous evidence set into a model failure
         # and do not send it for an unconstrained answer.
         if not choices:
@@ -204,7 +221,7 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
                 "uncertainties": [abstention["answer"]],
                 "modelEvidenceTruncated": evidence_truncated,
             }, None
-        if direct := direct_quote(question, choices):
+        if groups is None and (direct := direct_quote(question, choices)):
             return {**direct, "answerMode": "verbatim", "answerOrigin": "direct",
                     "modelEvidenceTruncated": evidence_truncated}, None
         system_prompt, user_content, output_format = format_id_request(question, choices)
@@ -242,6 +259,13 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
         response_data = json.loads(raw.decode("utf-8"))
         if small_model:
             model_result = checked_quote_ids(_model_message(response_data), choices)
+            if groups is not None and not model_result["citations"]:
+                # A valid abstention is not a protocol error. Keep the attempt
+                # auditable, but never label the program's quote as model output.
+                excerpt = verified_excerpt([choices["Q1"]], "model_abstained")
+                return {**excerpt, "modelEvidenceTruncated": evidence_truncated}, {
+                    "name": model_name, "version": model_version,
+                }
         else:
             model_result = _model_json_object(response_data)
     except CaseModelUnavailable:
@@ -322,7 +346,9 @@ def run_research_assistant(task: AnalysisTask) -> dict:
 
     generated, model = _validated_model_text(question, evidence)
     result.update(generated)
-    if model:
+    if result.get("answerOrigin") == "verified":
+        result["source"] = "verified_local_case_excerpt"
+    elif model:
         result["source"] = "local_model_with_catalog_and_case_corpus"
     elif result.get("answerOrigin") == "direct":
         result["source"] = "direct_local_case_excerpt"

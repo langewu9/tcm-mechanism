@@ -35,7 +35,8 @@ type AssistantResult = {
   source?: string;
   answer?: string;
   answerMode?: "verbatim";
-  answerOrigin?: "direct" | "model";
+  answerOrigin?: "direct" | "model" | "verified";
+  verificationReason?: "model_abstained" | "separate_passages" | "local_only";
   quoteReferences?: string[];
   citations?: string[];
   uncertainties?: string[];
@@ -274,6 +275,7 @@ export function ResearchAssistantPage() {
 
   const result = task?.status === "succeeded" ? task.result as AssistantResult : null;
   const direct = result?.answerOrigin === "direct";
+  const verified = result?.answerOrigin === "verified";
   const rewrite = result?.evidence?.caseCorpus?.queryRewrite;
   const citedEvidence = new Set(result?.citations ?? []);
   // The answer references the original four (or fewer) records only. Extra
@@ -303,6 +305,10 @@ export function ResearchAssistantPage() {
   const selection = referenceSelection?.taskId === task?.id ? referenceSelection : null;
   const firstRef = result?.answerMode === "verbatim" ? result.quoteReferences?.[0] : undefined;
   const noQuote = result?.answerMode === "verbatim" && !direct && result.quoteReferences?.length === 0;
+  const answerTitle = verified ? "同诊原文 · 程序核验"
+    : noQuote ? "仲景 1.5B · 未选出引文"
+    : direct ? "原案直接摘录"
+    : result?.answerMode === "verbatim" ? "仲景 1.5B · 证据摘录" : "模型回答";
   const activeRecord = caseRecords.find(record => selection?.key === referenceKey(record))
     ?? (page === 1 && firstRef ? snapshotCases.find(record => record.refId === firstRef) : undefined)
     ?? (page === 1 ? snapshotCases.find(record => citedEvidence.has(record.refId)) : undefined)
@@ -491,7 +497,14 @@ export function ResearchAssistantPage() {
                   {!policy && <p className="notice-info">这是旧版检索结果。若要按同一诊次筛选，请写明需要同时出现的症状后重新检索。</p>}
                 </>)}
                 {result.answer && <>
-                  <h3 className="section-title-sm">{noQuote ? "仲景 1.5B · 未选出引文" : direct ? "原案直接摘录" : result.answerMode === "verbatim" ? "仲景 1.5B · 证据摘录" : "模型回答"}</h3>
+                  <h3 className="section-title-sm">{answerTitle}</h3>
+                  {verified && <p className="section-help">
+                    {result.verificationReason === "model_abstained"
+                      ? "仲景未选出引文。以下片段由程序逐字核对，包含全部检索条件。"
+                      : result.verificationReason === "separate_passages"
+                        ? "同一诊次的条件分散在不同原文片段中，已分别列出。本次未调用模型。"
+                        : "已从本次保存的医案中逐字核对原文。本次未调用模型。"}
+                  </p>}
                   {result.answerMode === "verbatim" ? result.answer.split("\n").map((line, index) => {
                     const ref = result.quoteReferences?.[index];
                     const record = ref ? snapshotCases.find(item => item.refId === ref) : undefined;
@@ -507,7 +520,7 @@ export function ResearchAssistantPage() {
                       <button type="button" key={referenceKey(record)} className="assistant-source" aria-controls={REVIEW_SOURCE_ID}
                         onClick={() => chooseReference(record, { citation: true })}><Search size={14} />查看出处 · {record.title}</button>)}
                   </>}
-                  <p className="section-help">{!direct && <>{result.model?.name ?? "未知模型"} · {result.model?.version ?? "版本未知"} · </>}{noQuote ? "下方医案为检索结果，未被模型引用。" : "请核对引用，勿用于临床决策。"}</p>
+                  <p className="section-help">{!direct && !verified && <>{result.model?.name ?? "未知模型"} · {result.model?.version ?? "版本未知"} · </>}{noQuote ? "下方医案为检索结果，未被模型引用。" : "请核对引用，勿用于临床决策。"}</p>
                 </>}
                 <p className="section-help">本次问题　{String(task.input_parameters.question ?? "")}</p>
                 {vector ? <p className="section-help">

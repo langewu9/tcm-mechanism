@@ -5,6 +5,7 @@ import json
 import re
 from collections import defaultdict
 
+from apps.case_rag import visit_matching
 from apps.case_rag.services import FIBROSIS_TOPIC, query_terms
 from .case_analysis import CaseModelUnavailable
 
@@ -40,7 +41,7 @@ def _number(token: str) -> int:
 
 
 def _requested_visit(question: str) -> int | None:
-    visits = {_number(match[1]) for match in _VISIT.finditer(question)}
+    visits = {_number(match[1]) for match in _VISIT.finditer(question.replace("其中一诊", "其中一条"))}
     if len(visits) > 1 or re.search(r"复诊|末诊|上次就诊|下次就诊", question):
         return 0
     return next(iter(visits), None)
@@ -74,6 +75,71 @@ def _lines(record: dict, visit: int | None):
         # truncated negation/dose, splice lines, or substitute derived fields.
         if 2 <= len(line) <= MAX_LEN and not line.startswith("…") and not line.endswith("…"):
             yield line
+
+
+# Only answer a request for the matching visits / original passages. A user can
+# also filter by symptoms and then ask about prescriptions, outcomes, etc.
+_LOOKUP = re.compile(
+    r"请问?|帮我|查询|检索|查找|寻找|找出|筛选|搜索|[查找](?:一?下)?|从|哪些|哪几条|哪里|"
+    r"参考|相关|医案|病例|病案|患者|病人|记录|症状|同一?诊次|同一(?:次)?就诊|同一次|诊次|"
+    r"同时|出现|具有|存在|具备|包含|提到|伴随|以及|都有|有没有|其中|一条|一例|一诊|"
+    r"摘录|给出|提供|展示|查看|列出|显示|返回|核对|注明|逐字|原文|原句|依据|证据|出处|"
+    r"[查的有见伴与和及在里中既又并吗呢]|[\W_]"
+)
+
+
+def verified_visit_groups(question: str, evidence: dict) -> list[list[tuple[str, str]]] | None:
+    """None means a different intent. [] means no complete, uniquely bound source."""
+    policy = (evidence.get("caseCorpus") or {}).get("matchPolicy") or {}
+    if policy.get("mode") != "same_visit":
+        return None
+    terms = policy.get("requiredTerms")
+    if (policy.get("version") != visit_matching.VERSION or not isinstance(terms, list)
+            or not 2 <= len(terms) <= 6 or not all(isinstance(t, str) and re.fullmatch(r"[\u3400-\u9fff]{2,10}", t) for t in terms)
+            or len(set(terms)) != len(terms)):
+        return []
+    if _requested_visit(question) is not None:
+        return []
+    rest = question
+    for term in terms:
+        if term not in question:
+            return []
+        rest = rest.replace(term, " ")
+    for pattern in visit_matching.SCOPES.values():
+        rest = re.sub(pattern, " ", rest)
+    if _LOOKUP.sub("", rest):
+        return None
+
+    records = evidence.get("cases", [])
+    groups = []
+    for record in records:
+        ref, text = record.get("refId"), record.get("originalExcerpt")
+        if (type(record.get("id")) is not int or ref != f"case:{record['id']}"
+                or not isinstance(text, str) or not text.strip()
+                or sum(row.get("refId") == ref for row in records) != 1):
+            continue
+        # Never reconstruct from derived fields or splice passages across visits.
+        # Recheck the saved proof against the exact excerpt the reader can open.
+        proof = visit_matching.verify(text, {"诊次": record.get("visitStage")}, terms)
+        if not proof or proof != record.get("matchEvidence"):
+            continue
+        passages = list(dict.fromkeys(item["quote"] for item in proof))
+        lines = list(_lines(record, None))
+        if any(not any(q in line for line in lines)
+               or sum((row.get("originalExcerpt") or "").count(q) for row in records) != 1
+               for q in passages):
+            continue
+        groups.append([(q, ref) for q in passages])
+    return groups
+
+
+def verified_excerpt(group: list[tuple[str, str]], reason: str) -> dict:
+    """Keep each original span separately clickable, including split evidence."""
+    return {
+        "answer": "\n".join(text for text, _ in group), "citations": [group[0][1]],
+        "quoteReferences": [ref for _, ref in group], "uncertainties": [],
+        "answerMode": "verbatim", "answerOrigin": "verified", "verificationReason": reason,
+    }
 
 
 def quote_candidates(question: str, evidence: dict) -> Candidates:

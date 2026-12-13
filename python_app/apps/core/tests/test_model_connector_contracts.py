@@ -12,7 +12,7 @@ from apps.core.models import AnalysisTask, MedicalCase, MedicalCaseCandidate
 from apps.core.services.case_analysis import (
     CaseModelUnavailable, _local_model_response, case_input_sha256, case_model_configuration,
 )
-from apps.core.services.research_assistant import _validated_model_text
+from apps.core.services.research_assistant import _validated_model_text, run_research_assistant
 from apps.core.tasks import run_case_analysis_task, run_research_assistant_task
 from apps.core.views.integrations import _test_model_connection
 
@@ -187,6 +187,94 @@ class LocalModelConnectorContractTests(SimpleTestCase):
         self.assertEqual(result["answer"], "二诊：干咳好转。\n干咳，气短。")
         self.assertEqual(result["quoteReferences"], ["b", "a"])
         self.assertEqual(result["citations"], ["b", "a"])
+
+    @staticmethod
+    def same_visit_task(*excerpts, question="肺纤维化里既干咳又气短的记录有哪些？请摘录一条原文依据。"):
+        from apps.case_rag import visit_matching
+        terms = ["干咳", "气短"]
+        rows = [
+            {"id": pk, "refId": f"case:{pk}", "originalExcerpt": excerpt, "visitStage": "二诊",
+             "matchEvidence": visit_matching.verify(excerpt, {"诊次": "二诊"}, terms)}
+            for pk, excerpt in enumerate(excerpts, 1)
+        ]
+        policy = {"version": 1, "mode": "same_visit", "requiredTerms": terms}
+        return AnalysisTask(input_parameters={
+            "useModel": True, "question": question,
+            "evidenceSnapshot": {"cases": rows, "caseCorpus": {"matchPolicy": policy}},
+        })
+
+    @override_settings(ASSISTANT_MODEL_PROFILE="zhongjing")
+    @patch("urllib.request.build_opener")
+    def test_verified_visit_abstention_is_distinct_from_model_selection(self, opener):
+        task = self.same_visit_task("主诉：干咳。\n刻下症：活动后气短。", "主诉：反复干咳，活动后气短。")
+        for response, origin in (("未提及", "verified"), ("Q1", "model"), ("Q2", "invalid")):
+            opener.return_value.open.return_value = io.BytesIO(json.dumps({
+                "choices": [{"message": {"content": response}, "finish_reason": "stop"}],
+            }).encode())
+            if origin == "invalid":
+                with self.assertRaises(CaseModelUnavailable):
+                    run_research_assistant(task)
+                continue
+            result = run_research_assistant(task)
+            payload = json.loads(opener.return_value.open.call_args.args[0].data)
+            options = json.loads(payload["messages"][1]["content"])["原句"]
+            self.assertEqual(options, {"Q1": "反复干咳，活动后气短"})
+            self.assertEqual(result["answer"], options["Q1"])
+            self.assertEqual(result["answerOrigin"], origin)
+            self.assertEqual(result["model"]["name"], MODEL_SETTINGS["CASE_MODEL_NAME"])
+            self.assertEqual(result["citations"], ["case:2"])
+            self.assertEqual(result["quoteReferences"], ["case:2"])
+            if origin == "verified":
+                self.assertEqual(result["source"], "verified_local_case_excerpt")
+                self.assertEqual(result["verificationReason"], "model_abstained")
+            else:
+                self.assertNotIn("verificationReason", result)
+        task.input_parameters["useModel"] = False
+        self.assertEqual(run_research_assistant(task)["answer"], "")
+        self.assertEqual(opener.call_count, 3)
+
+    @override_settings(ASSISTANT_MODEL_PROFILE="zhongjing")
+    @patch("urllib.request.build_opener")
+    def test_split_proof_stays_separate_with_one_ref_and_no_model(self, opener):
+        task = self.same_visit_task("主诉：干咳。\n刻下症：活动后气短。")
+        result = run_research_assistant(task)
+        self.assertEqual(result["answer"], "干咳\n活动后气短")
+        self.assertEqual(result["verificationReason"], "separate_passages")
+        self.assertEqual(result["quoteReferences"], ["case:1", "case:1"])
+        self.assertEqual(result["citations"], ["case:1"])
+        self.assertIsNone(result["model"])
+        opener.assert_not_called()
+
+    @override_settings(ASSISTANT_MODEL_PROFILE="zhongjing")
+    @patch("urllib.request.build_opener")
+    def test_do_not_promote_incomplete_ambiguous_or_changed_visit_proof(self, opener):
+        original = "主诉：干咳，气短。"
+        for excerpts in [
+            ("主诉：干咳。", "主诉：气短。"), (original, original),
+            (original + "\n既往史：无干咳，气短。",), ("三诊：干咳，气短。",),
+            ("主诉：干咳，疑似气短。",), ("主诉：干咳，否认气短。",),
+            ("主诉：母亲干咳，气短。",), ("主诉：干咳，气短…",),
+        ]:
+            with self.subTest(excerpts=excerpts):
+                task = self.same_visit_task(*excerpts)
+                result = run_research_assistant(task)
+                self.assertFalse(result["answer"])
+                self.assertFalse(result["citations"])
+        for changes in ({"matchEvidence": []}, {"refId": "case:99"}, {"originalExcerpt": ""},
+                        {"originalExcerpt": "主诉：否认干咳，气短。"}):
+            task = self.same_visit_task(original)
+            task.input_parameters["evidenceSnapshot"]["cases"][0].update(changes)
+            self.assertFalse(run_research_assistant(task)["answer"])
+        opener.assert_not_called()
+
+    def test_same_visit_filter_is_not_the_answer_to_a_different_question(self):
+        from apps.core.services.zhongjing import verified_visit_groups
+        evidence = self.same_visit_task("主诉：干咳，气短。").input_parameters["evidenceSnapshot"]
+        for tail in ("请列出方药原文。", "病因是什么？", "有多少例？", "比较疗效。"):
+            self.assertIsNone(verified_visit_groups("同一诊次干咳伴气短，" + tail, evidence))
+        self.assertEqual(verified_visit_groups("干咳伴气短，仅限第一诊", evidence), [])
+        self.assertEqual(verified_visit_groups("干咳伴气短，请摘录其中一诊的原文", evidence),
+                         [[("干咳，气短", "case:1")]])
 
     def test_completed_and_legacy_envelopes_remain_supported(self):
         for finish_reason in ("stop", None):
