@@ -8,7 +8,7 @@ from ..views.case_visualization import (
     CaseVisualizationReferenceView,
     CaseVisualizationView,
 )
-from ..views.research import VisualizationArtifactDownloadView
+from ..views.research import ResearchAssistantCasesView, VisualizationArtifactDownloadView
 from ..views.text_analysis import TextAnalysisView
 
 router = DefaultRouter()
@@ -20,6 +20,7 @@ urlpatterns = [
     path("case-corpus/", include("apps.case_rag.urls")),
     path("dashboard/", ResearchDashboardView.as_view(), name="research-dashboard"),
     path("assistant/", ResearchAssistantView.as_view(), name="research-assistant"),
+    path("assistant/<int:task_id>/cases/", ResearchAssistantCasesView.as_view(), name="research-assistant-cases"),
     path("text-analysis/", TextAnalysisView.as_view(), name="text-analysis"),
     path("case-visualizations/", CaseVisualizationView.as_view(), name="case-visualizations"),
     path("case-visualizations/<int:task_id>/graph/", CaseVisualizationGraphPageView.as_view(), name="case-visualization-graph"),

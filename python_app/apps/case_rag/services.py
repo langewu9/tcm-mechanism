@@ -7,6 +7,8 @@ from django.db.models import Case, Count, IntegerField, Q, Value, When
 from .models import CaseCorpusDocument, RagCorpusRelease
 
 CORPUS_SLUG = "curated-tcm-cases"
+ASSISTANT_PAGE_SIZE = 4
+ASSISTANT_PAGE_UNAVAILABLE = "医案库版本已改变、暂不可用或任务缺少版本信息，请重新检索。"
 CATEGORIES = dict(CaseCorpusDocument.Category.choices)
 # This topic has its own release category. Check its full name before inferring
 # the broader pulmonary scope from individual words such as 肺 or 咳嗽.
@@ -199,9 +201,106 @@ def _merge_retrieval_order(original, supplemental):
     return sorted(scores, key=scores.__getitem__, reverse=True)
 
 
+def _assistant_record(document, terms, *, selected):
+    record = serialize_document(document, terms=terms, detail=True)
+    stage = (document.structured_data or {}).get("诊次")
+    if isinstance(stage, str) and 0 < len(stage.strip()) <= 16:
+        # Snapshot field used to bind excerpts to the imported visit.
+        record["visitStage"] = stage.strip()
+    # Model input and task snapshots are bounded; full text stays in the reference library.
+    record.pop("originalText")
+    record.pop("structuredData")
+    budget = 1700
+    clinical = {}
+    for key, value in record["clinicalFeatures"].items():
+        if budget <= 0:
+            break
+        limit = min(240, budget)
+        clinical[key] = value[:limit] + ("…" if len(value) > limit else "")
+        budget -= len(key) + len(clinical[key])
+    record["clinicalFeatures"] = clinical
+    record["selected"] = selected
+    return record
+
+
+def _rewrite_matches(release, added_terms):
+    expanded = "肺纤维化 " + "、".join(f"“{term}”" for term in added_terms)
+    return ranked_documents(
+        release, expanded, CaseCorpusDocument.Category.FIBROSIS_TEST, infer_category=True
+    )[0]
+
+
+def assistant_case_page(parameters: dict, page: int) -> dict:
+    """Page an immutable task query without refreshing its evidence or contacting a model."""
+    snapshot = parameters.get("evidenceSnapshot") if isinstance(parameters, dict) else None
+    if not isinstance(snapshot, dict):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    corpus, first = snapshot.get("caseCorpus"), snapshot.get("cases")
+    question, category = parameters.get("question"), parameters.get("caseCategory", "")
+    release = active_release()
+    if (not release or not isinstance(corpus, dict) or not corpus.get("available")
+            or not release.version or release.version != corpus.get("version")
+            or not release.checksum_sha256 or release.checksum_sha256 != corpus.get("checksumSha256")
+            or not isinstance(question, str) or not question.strip()
+            or not isinstance(category, str) or (category and category not in CATEGORIES)
+            or not isinstance(first, list) or len(first) > ASSISTANT_PAGE_SIZE):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    pinned = [row.get("id") for row in first if isinstance(row, dict)]
+    if any(type(pk) is not int or pk <= 0 for pk in pinned) or len(set(pinned)) != len(first):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+
+    query, terms = ranked_documents(release, question, category, infer_category=True)
+    head = []
+    tail = [query.exclude(pk__in=pinned)]
+    rewrite = corpus.get("queryRewrite") or {}
+    if not isinstance(rewrite, dict):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    if rewrite.get("status") == "applied":
+        added = rewrite.get("terms")
+        if (not isinstance(added, list) or not 1 <= len(added) <= 3
+                or not all(isinstance(term, str) and 0 < len(term) <= 40 for term in added)):
+            raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+        terms = list(dict.fromkeys([*added, *terms]))[:24]
+        extra = _rewrite_matches(release, added)
+        # Reproduce the original 20+20 fusion pool, not a new pool per page.
+        # Beyond it, retain baseline rank then supplemental-only rank. The SQL
+        # exclusion keeps the full union distinct without fetching all its IDs.
+        selected = [row["id"] for row in first if row.get("selected")]
+        merged = _merge_retrieval_order(*(
+            list(rows.exclude(pk__in=selected).values_list("pk", flat=True)[:20])
+            for rows in (query, extra)
+        ))
+        head = [pk for pk in merged if pk not in pinned]
+        skip = pinned + head
+        tail = [
+            query.exclude(pk__in=skip),
+            extra.exclude(pk__in=skip).exclude(pk__in=query.order_by().values("pk")),
+        ]
+
+    counts = [rows.count() for rows in tail]
+    count = len(first) + len(head) + sum(counts)
+    if len(first) != min(count, ASSISTANT_PAGE_SIZE) or corpus.get("browsableCount", count) != count:
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    results = first if page == 1 else []
+    if page > 1 and (page - 1) * ASSISTANT_PAGE_SIZE < count:
+        offset = (page - 2) * ASSISTANT_PAGE_SIZE
+        ids = head[offset:offset + ASSISTANT_PAGE_SIZE]
+        offset = max(0, offset - len(head))
+        for rows, size in zip(tail, counts):
+            remaining = ASSISTANT_PAGE_SIZE - len(ids)
+            if remaining and offset < size:
+                ids.extend(rows.values_list("pk", flat=True)[offset:offset + remaining])
+            offset = max(0, offset - size)
+        found = CaseCorpusDocument.objects.using("case_rag").filter(release=release).select_related("release").in_bulk(ids)
+        if len(found) != len(ids):
+            raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+        results = [_assistant_record(found[pk], terms, selected=False) for pk in ids]
+    return {"page": page, "pageSize": ASSISTANT_PAGE_SIZE, "count": count, "results": results}
+
+
 def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False) -> dict:
     release = active_release()
-    result = {**corpus_summary(release), "matchedCount": 0, "truncated": False, "documents": []}
+    result = {**corpus_summary(release), "matchedCount": 0, "browsableCount": 0, "truncated": False, "documents": []}
     if not release:
         if rewrite_query:
             result["queryRewrite"] = {"status": "unavailable"}
@@ -217,7 +316,7 @@ def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_qu
     query, terms = ranked_documents(release, question, category, infer_category=True)
     result["matchedCount"] = query.count()
     selected.sort(key=lambda document: ids.index(document.pk))
-    remaining = max(0, 4 - len(selected))
+    remaining = max(0, ASSISTANT_PAGE_SIZE - len(selected))
     baseline = query.exclude(pk__in=ids)
     extra = None
     corpus_model = CaseCorpusDocument.Category
@@ -236,10 +335,7 @@ def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_qu
             rewrite = rewrite_query_terms(question)
             if rewrite["status"] == "applied":
                 added_terms = rewrite["terms"]
-                expanded = "肺纤维化 " + "、".join(f"“{term}”" for term in added_terms)
-                supplemental, _ = ranked_documents(
-                    release, expanded, corpus_model.FIBROSIS_TEST, infer_category=True
-                )
+                supplemental = _rewrite_matches(release, added_terms)
                 supplemental_ids = list(supplemental.exclude(pk__in=ids).values_list("pk", flat=True)[:20])
                 if supplemental_ids:
                     extra = supplemental
@@ -259,29 +355,12 @@ def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_qu
             result["queryRewrite"] = rewrite
     if extra is None:
         documents = selected + list(baseline.select_related("release")[:remaining])
-    for document in documents:
-        record = serialize_document(document, terms=terms, detail=True)
-        stage = (document.structured_data or {}).get("诊次")
-        if isinstance(stage, str) and 0 < len(stage.strip()) <= 16:
-            # Snapshot field used to bind excerpts to the imported visit.
-            record["visitStage"] = stage.strip()
-        # Model input and task snapshots are bounded; full text stays in the reference library.
-        record.pop("originalText")
-        record.pop("structuredData")
-        budget = 1700
-        clinical = {}
-        for key, value in record["clinicalFeatures"].items():
-            if budget <= 0:
-                break
-            limit = min(240, budget)
-            clinical[key] = value[:limit] + ("…" if len(value) > limit else "")
-            budget -= len(key) + len(clinical[key])
-        record["clinicalFeatures"] = clinical
-        record["selected"] = document.pk in ids
-        result["documents"].append(record)
+    result["documents"] = [_assistant_record(doc, terms, selected=doc.pk in ids) for doc in documents]
     displayed = [document.pk for document in documents]
     matched_ids = set(query.filter(pk__in=displayed).values_list("pk", flat=True))
     if extra is not None:
         matched_ids.update(extra.filter(pk__in=displayed).values_list("pk", flat=True))
     result["truncated"] = result["matchedCount"] > len(matched_ids)
+    # Hand-picked references outside the query also occupy a page slot.
+    result["browsableCount"] = result["matchedCount"] + len(displayed) - len(matched_ids)
     return result

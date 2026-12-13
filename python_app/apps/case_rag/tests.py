@@ -201,6 +201,110 @@ class CaseCorpusTests(APITestCase):
         with self.assertRaises(CaseCorpusUnavailable):
             build_case_snapshot("咳嗽", [999999])
 
+    def _assistant_page_task(self, question="干咳", category="pulmonary", ids=(), *, rewrite=False):
+        evidence, _ = build_evidence_snapshot([], question, list(ids), category, rewrite_query=rewrite)
+        task = AnalysisTask.objects.create(
+            owner=self.user, created_by=self.user, task_type=AnalysisTask.TaskType.RESEARCH_ASSISTANT,
+            status=AnalysisTask.Status.SUCCEEDED, input_parameters={
+                "question": question, "caseCategory": category, "caseIds": list(ids), "evidenceSnapshot": evidence,
+                "useModel": True, "queryRewriteRequested": rewrite,
+            }, result={"evidence": evidence, "citations": [row["refId"] for row in evidence["cases"]]},
+        )
+        return task, reverse("research-assistant-cases", args=[task.pk])
+
+    @patch("apps.core.tasks.run_research_assistant_task.apply_async")
+    @patch("apps.core.services.research_assistant._validated_model_text")
+    def test_assistant_pages_keep_selected_snapshot_and_only_load_four_more(self, model, enqueue):
+        self.authenticate()
+        rows = [self.make_document(f"page-{i}", text="干咳" + "合成" * 600) for i in range(9)]
+        rows[4].structured_data.update({"诊次": "三诊"})
+        rows[4].save(using="case_rag")
+        outside = self.documents[-1]
+        task, url = self._assistant_page_task(ids=[outside.pk, rows[7].pk])
+        saved = task.input_parameters["evidenceSnapshot"]
+        self.assertEqual(saved["caseCorpus"]["matchedCount"], 9)
+        self.assertEqual(saved["caseCorpus"]["browsableCount"], 10)
+        original = task.result
+        # Prove page one is taken from the frozen task, not re-serialized.
+        CaseCorpusDocument.objects.using("case_rag").filter(pk=outside.pk).update(title="新标题")
+        first = self.client.get(url)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.data, {"page": 1, "pageSize": 4, "count": 10, "results": saved["cases"]})
+        self.assertIn("no-store", first["Cache-Control"])
+        with patch("apps.case_rag.services.serialize_document", wraps=serialize_document) as serialized:
+            second = self.client.get(url, {"page": 2, "pageSize": 500, "question": "另一个问题", "caseCategory": "stroke"})
+            self.assertEqual(serialized.call_count, 4)
+        self.assertEqual(second.data, self.client.get(url, {"page": 2}).data)
+        details = second.data["results"][2]
+        self.assertEqual(details["visitStage"], "三诊")
+        self.assertEqual(details["sourceVersion"], self.release.version)
+        self.assertEqual(details["sourceChecksumSha256"], self.release.checksum_sha256)
+        self.assertLessEqual(len(details["originalExcerpt"]), 1102)
+        self.assertLessEqual(len(details["clinicalFeatures"]["主诉"]), 241)
+        self.assertNotIn("originalText", details)
+        self.assertNotIn("structuredData", details)
+        third = self.client.get(url, {"page": 3}).data
+        all_rows = first.data["results"] + second.data["results"] + third["results"]
+        self.assertEqual([row["id"] for row in all_rows],
+                         [outside.pk, rows[7].pk] + [row.pk for row in rows if row != rows[7]])
+        self.assertEqual(self.client.get(url, {"page": 4}).data["results"], [])
+        task.refresh_from_db()
+        self.assertEqual(task.result, original)
+        self.assertEqual(task.input_parameters["evidenceSnapshot"], saved)
+        model.assert_not_called()
+        enqueue.assert_not_called()
+
+    def test_assistant_pages_replay_saved_rewrite_union_beyond_fusion_pool(self):
+        self.authenticate()
+        rows = [self.make_document(f"fusion-{i:02}", "fibrosis_test", text=text)
+                for i, text in enumerate(["干咳"] * 25 + ["气短"] * 23 + ["干咳 气短"] * 3)]
+        self.make_document("wrong-category", "pulmonary", text="干咳 气短")
+        with patch("apps.core.services.query_rewrite.rewrite_query_terms",
+                   return_value={"status": "applied", "terms": ["气短"]}) as rewrite:
+            task, url = self._assistant_page_task(category="fibrosis_test", ids=[rows[2].pk], rewrite=True)
+            rewrite.assert_called_once()
+            rewrite.reset_mock()
+            # Older snapshots did not include a combined count.
+            task.input_parameters["evidenceSnapshot"]["caseCorpus"].pop("browsableCount")
+            task.save(update_fields=["input_parameters"])
+            pages = [self.client.get(url, {"page": page}).data for page in range(1, 14)]
+            self.assertEqual(pages[1], self.client.get(url, {"page": 2}).data)
+            rewrite.assert_not_called()
+        self.assertEqual(pages[0]["results"], task.result["evidence"]["cases"])
+        self.assertTrue(all(page["count"] == len(rows) and page["pageSize"] == 4 for page in pages))
+        self.assertEqual([len(page["results"]) for page in pages], [4] * 12 + [3])
+        self.assertCountEqual([row["id"] for page in pages for row in page["results"]], [row.pk for row in rows])
+
+    def test_assistant_pages_require_succeeded_owned_task_and_valid_page(self):
+        task, url = self._assistant_page_task()
+        self.assertEqual(self.client.get(url).status_code, 401)
+        other = get_user_model().objects.create_user(username="other-reader", is_superuser=True)
+        self.client.force_authenticate(other)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.authenticate()
+        self.assertEqual(self.client.post(url).status_code, 405)
+        for page in (0, -1, "bad", "1.5"):
+            self.assertEqual(self.client.get(url, {"page": page}).status_code, 400)
+        self.assertEqual(self.client.get(url).data["results"], [])
+        for kind, state in (("research_assistant", "queued"), ("research_assistant", "failed"), ("network", "succeeded")):
+            AnalysisTask.objects.filter(pk=task.pk).update(task_type=kind, status=state)
+            self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_assistant_pages_reject_changed_missing_or_unavailable_corpus(self):
+        self.authenticate()
+        task, url = self._assistant_page_task()
+        for change in ({"version": "other"}, {"checksum_sha256": "c" * 64}, {"is_active": False}):
+            self.release.refresh_from_db(using="case_rag")
+            release = RagCorpusRelease.objects.using("case_rag").filter(pk=self.release.pk)
+            release.update(**change)
+            response = self.client.get(url, {"page": 2})
+            self.assertEqual(response.status_code, 409)
+            self.assertIn("重新检索", response.data["error"]["message"])
+            self.release.save(using="case_rag")
+        task.input_parameters["evidenceSnapshot"]["caseCorpus"].pop("checksumSha256")
+        task.save(update_fields=["input_parameters"])
+        self.assertEqual(self.client.get(url).status_code, 409)
+
     @patch("apps.core.tasks.run_research_assistant_task.apply_async")
     def test_assistant_empty_entity_selection_freezes_case_snapshot(self, enqueue):
         self.authenticate()

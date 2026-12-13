@@ -443,3 +443,20 @@
 .assistant-review-source .assistant-review-mark.assistant-entity-color {
   background: #f9e5ac;
 }
+
+.assistant-review-grid .assistant-case-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-soft);
+}
+.assistant-case-pager .btn { min-height: 44px; padding: 7px 12px; font-size: 15px; }
+.assistant-case-pager span { flex: 1 1 125px; text-align: center; }
+@container assistant-compare (max-width: 440px) {
+  .assistant-case-pager span { order: -1; flex-basis: 100%; }
+  .assistant-case-pager .btn { flex: 1; }
+}

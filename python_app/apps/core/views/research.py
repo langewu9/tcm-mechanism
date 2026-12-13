@@ -2,7 +2,7 @@
 
 from django.conf import settings
 from django.core.files.storage import default_storage
-from django.db import transaction
+from django.db import OperationalError, ProgrammingError, transaction
 from django.db.models import Count, Q
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import JSONObject, Substr
@@ -10,7 +10,7 @@ from django.http import FileResponse, HttpResponse
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import status, viewsets
+from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -638,6 +638,37 @@ class ResearchAssistantView(APIView):
             task.save(update_fields=["status", "progress", "error_summary", "finished_at"])
             raise TaskQueueUnavailable() from exc
         return Response(AnalysisTaskSerializer(task).data, status=status.HTTP_202_ACCEPTED)
+
+
+class AssistantCasePageQuery(serializers.Serializer):
+    page = serializers.IntegerField(min_value=1, max_value=2147483647, default=1)
+
+
+class ResearchAssistantCasesView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(parameters=[AssistantCasePageQuery], responses=OpenApiTypes.OBJECT)
+    def get(self, request, task_id):
+        from apps.case_rag.services import ASSISTANT_PAGE_UNAVAILABLE, CaseCorpusUnavailable, assistant_case_page
+        from config.api_errors import error_payload
+
+        parameters = AnalysisTask.objects.filter(
+            pk=task_id, owner=request.user, task_type=AnalysisTask.TaskType.RESEARCH_ASSISTANT,
+            status=AnalysisTask.Status.SUCCEEDED,
+        ).values_list("input_parameters", flat=True).first()
+        if parameters is None:
+            raise NotFound("助手任务不存在或无权访问。")
+        query = AssistantCasePageQuery(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        headers = {"Cache-Control": "private, no-store"}
+        try:
+            data = assistant_case_page(parameters, query.validated_data["page"])
+        except (CaseCorpusUnavailable, OperationalError, ProgrammingError):
+            return Response(error_payload(
+                "ASSISTANT_CORPUS_CHANGED", ASSISTANT_PAGE_UNAVAILABLE,
+                request=request,
+            ), status=status.HTTP_409_CONFLICT, headers=headers)
+        return Response(data, headers=headers)
 
 
 class VisualizationArtifactDownloadView(APIView):

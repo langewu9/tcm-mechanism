@@ -108,7 +108,7 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
     'react-router-dom':{Link:'Link',useLocation:()=>location},
     'lucide-react':new Proxy({}, {get:(_,key)=>key}),
     '../api/client':{ApiError},
-    '../api/assistant':{createResearchAssistantTask:deferred('create',calls)},
+    '../api/assistant':{createResearchAssistantTask:deferred('create',calls),getAssistantCasePage:deferred('casePage',calls)},
     '../api/datasets':{getAnalysisTask:deferred('poll',calls)},
     '../api/task-restoration':{restoreLatestAssistantTask:deferred('restore',calls)},
     '../api/catalog':{searchCatalogEntities:deferred('search',calls)},
@@ -300,5 +300,75 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
     assert.ok(!rewrite().props.checked&&!consent().props.checked);
   }
   h.cleanup();
-  console.log('PASS: safe upload errors; confirmation cancel/accept/duplicate/unmount; assistant entry, restoration, side-by-side source selection, six-class term colours, uncertainty filtering and exact quote highlighting, independent one-shot rewrite and model consent, rewrite fallback, duplicate submit, read-only retry, stale result and unmount isolation.');
+  // Browse task-specific pages only on demand. Page 1 and all answer links
+  // stay bound to the saved evidence, even when a GET is in flight.
+  const caseRecord=id=>({id,refId:'case:'+id,title:'合成医案'+id,originalExcerpt:'原文'+id+'。'});
+  const makeTask=(id,exactCount)=>{
+    const item=task(id,'succeeded','原文2。');
+    Object.assign(item.result,{answerMode:'verbatim',quoteReferences:['case:2'],citations:['case:2']});
+    item.result.evidence.cases=[1,2,3,4].map(caseRecord);
+    item.result.evidence.caseCorpus={available:true,matchedCount:8,truncated:true,browsableCount:exactCount};
+    return item;
+  };
+  const pageData=page=>({page,pageSize:4,count:9,results:(page===2?[5,6,7,8]:[9]).map(caseRecord)});
+  const pages=()=>called('casePage');
+  const pager=()=>find(h,n=>n.type==='nav'&&n.props['aria-label']==='参考医案分页');
+  const turn=(label='下一页')=>{const b=button(h,label);assert.ok(!b.props.disabled);b.props.onClick();h.render();return pages().at(-1);};
+  const openCaseTask=async item=>{
+    h=assistant();h.render('ResearchAssistantPage');called('restore').at(-1).resolve(item);await flush(h);
+  };
+  const beforeBrowsing=called('create').length;
+  await openCaseTask(makeTask(101));
+  assert.equal(pages().length,0,'No second-page prefetch during restoration');
+  assert.equal(choices().length,4);assert.equal(button(h,'上一页').props.disabled,true);
+  assert.match(text(pager()),/第 1 页/);assert.doesNotMatch(text(pager()),/共|第 1 \/ 2 页/,'Old keyword counts are not totals');
+  const firstClick=button(h,'下一页').props.onClick;
+  firstClick();firstClick();h.render();
+  assert.equal(pages().length,1,'A double click starts just one request');
+  const second=pages()[0];assert.deepEqual(second.args.slice(0,2),[101,2]);
+  assert.match(text(pager()),/正在读取第 2 页/);assert.equal(button(h,'下一页').props.disabled,true);
+  second.resolve(pageData(2));await flush(h);
+  assert.match(text(pager()),/第 2 \/ 3 页 · 共 9 条/);
+  assert.deepEqual(choices().map(text),[5,6,7,8].map(i=>'合成医案'+i));
+  assert.equal(detail().props.record.id,5);assert.equal(detail().props.highlightQuote,undefined);
+  choices()[1].props.onClick();h.render();assert.equal(detail().props.record.id,6);
+  const late=turn();
+  button(h,'查看出处 · 合成医案2').props.onClick();h.render();
+  assert.equal(late.args[2].aborted,true);
+  assert.equal(detail().props.record.id,2);assert.equal(detail().props.highlightQuote,'原文2。');
+  assert.match(text(pager()),/第 1 \/ 3 页/);assert.equal(pages().length,2);
+  late.resolve(pageData(3));await flush(h);assert.equal(detail().props.record.id,2);
+  turn().reject(new ApiError('PRIVATE_DETAILS','CONFLICT',null,null,409));await flush(h);
+  assert.match(text(h.value),/版本已变化/);assert.equal(detail().props.record.id,2);
+  turn('重试翻页').reject(new ApiError('PRIVATE_DETAILS','NOT_FOUND',null,null,404));await flush(h);
+  assert.match(text(h.value),/当前账号无法访问/);assert.doesNotMatch(text(h.value),/PRIVATE_DETAILS/);
+  turn('重试翻页').resolve(pageData(3));await flush(h);
+  assert.equal(detail().props.record.id,2,'Ignore a response with another page number');
+  turn('重试翻页').resolve(pageData(2));await flush(h);
+  turn().resolve(pageData(3));await flush(h);
+  assert.equal(choices().length,1);assert.equal(detail().props.record.id,9);assert.ok(button(h,'下一页').props.disabled);
+  const back=turn('上一页');assert.equal(back.args[1],2);back.resolve(pageData(2));await flush(h);
+  const previousRequests=pages().length;
+  turn('上一页');assert.equal(pages().length,previousRequests,'Back to the snapshot requires no GET');
+  assert.equal(detail().props.record.id,2);
+  assert.equal(called('create').length,beforeBrowsing,'Paging never creates a task or submits model consent');
+  const pendingPage=turn();
+  questionForm().props.onSubmit(event);h.render();
+  assert.ok(pendingPage.args[2].aborted,'Submitting another question invalidates the old page');
+  called('create').at(-1).resolve(task(102));await flush(h);
+  pendingPage.resolve(pageData(2));await flush(h);
+  assert.doesNotMatch(text(h.value),/合成医案/,'An old task response cannot leak into the current view');h.cleanup();
+
+  const plain=makeTask(103,9);delete plain.result.answerMode;
+  await openCaseTask(plain);assert.match(text(pager()),/第 1 \/ 3 页 · 共 9 条/);
+  turn().resolve(pageData(2));await flush(h);
+  button(h,'查看出处 · 合成医案2').props.onClick();h.render();
+  assert.equal(detail().props.record.id,2);assert.equal(detail().props.highlightQuote,undefined);
+  turn().resolve({page:2,pageSize:4,count:4,results:[]});await flush(h);
+  assert.match(text(h.value),/已返回第 1 页/);assert.equal(detail().props.record.id,2);
+  assert.ok(!nodes(h.value).some(n=>n.type==='nav'&&n.props['aria-label']==='参考医案分页'));h.cleanup();
+  await openCaseTask(makeTask(104,9));const unmounted=turn();h.cleanup();const afterUnmount=h.writes;
+  assert.ok(unmounted.args[2].aborted);unmounted.resolve(pageData(2));await flush(h);
+  assert.equal(h.writes,afterUnmount,'No writes after leaving the page');
+  console.log('PASS: safe upload errors; confirmation cancel/accept/duplicate/unmount; assistant entry, restoration, side-by-side source selection, lazy task paging and pinned citations, six-class term colours, uncertainty filtering and exact quote highlighting, independent one-shot rewrite and model consent, rewrite fallback, duplicate submit, read-only retry, stale result and unmount isolation.');
 })().catch(error=>{console.error(error.stack);process.exitCode=1;});

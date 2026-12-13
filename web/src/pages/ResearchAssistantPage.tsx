@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Bot, CircleHelp, LoaderCircle, Search, X } from "lucide-react";
 import { ApiError } from "../api/client";
-import { createResearchAssistantTask } from "../api/assistant";
+import { createResearchAssistantTask, getAssistantCasePage } from "../api/assistant";
 import { getAnalysisTask, type AnalysisTask } from "../api/datasets";
 import { restoreLatestAssistantTask } from "../api/task-restoration";
 import { searchCatalogEntities, type KnowledgeEntity, type KnowledgeSearchPage } from "../api/catalog";
@@ -40,6 +40,7 @@ type AssistantResult = {
     cases?: ReferenceCase[];
     caseCorpus?: CaseCorpusSummary & {
       matchedCount: number;
+      browsableCount?: number;
       truncated: boolean;
       queryRewrite?: { status: keyof typeof rewriteLabels; terms?: string[] };
     };
@@ -52,6 +53,16 @@ function referenceKey(record: ReferenceCase) {
 }
 
 const REVIEW_SOURCE_ID = "assistant-review-source";
+const CASE_PAGE_SIZE = 4;
+type CaseBrowseState = {
+  taskId: number;
+  page: number;
+  count?: number;
+  results?: ReferenceCase[];
+  loading?: number;
+  failure?: { target: number; message: string };
+  notice?: string;
+};
 
 function errorMessage(error: unknown) {
   return error instanceof ApiError ? error.message : "请求未完成，请稍后重试。";
@@ -70,6 +81,14 @@ export function ResearchAssistantPage() {
   const [referenceSelection, setReferenceSelection] = useState<{
     taskId: number; key: string; quote?: string; focus: boolean;
   } | null>(null);
+  const [caseBrowse, setCaseBrowse] = useState<CaseBrowseState | null>(null);
+  const pageRequest = useRef<AbortController | null>(null);
+  function cancelPageRequest() {
+    pageRequest.current?.abort();
+    pageRequest.current = null;
+  }
+  useEffect(() => cancelPageRequest, [task?.id]);
+
   const [showSourceColors, setShowSourceColors] = useState(false);
   const referenceHeading = useRef<HTMLHeadingElement>(null);
   const answerHeading = useRef<HTMLHeadingElement>(null);
@@ -189,6 +208,8 @@ export function ResearchAssistantPage() {
     setRestoreError(null); setPollError(null);
     searchSequence.current += 1;
     setError(null);
+    cancelPageRequest();
+    setCaseBrowse(null);
     setTask(null);
     setReferenceSelection(null);
     setPending("question");
@@ -215,12 +236,66 @@ export function ResearchAssistantPage() {
   const direct = result?.answerOrigin === "direct";
   const rewrite = result?.evidence?.caseCorpus?.queryRewrite;
   const citedEvidence = new Set(result?.citations ?? []);
-  const caseRecords = result?.evidence?.cases ?? [];
+  // The answer references the original four (or fewer) records only. Extra
+  // pages are transient, read-only views and never replace the task snapshot.
+  const snapshotCases = result?.evidence?.cases ?? [];
+  const caseCorpus = result?.evidence?.caseCorpus;
+  const browse = caseBrowse?.taskId === task?.id ? caseBrowse : null;
+  const page = browse?.page ?? 1;
+  const pageFailure = browse?.failure;
+  const count = browse?.count ?? caseCorpus?.browsableCount;
+  const pageCount = count !== undefined && Number.isSafeInteger(count) && count >= snapshotCases.length
+    ? Math.ceil(count / CASE_PAGE_SIZE) : undefined;
+  // Older tasks have only matchedCount, which excludes some manually chosen
+  // cases. Use their truncation flag until the first successful page request.
+  const canAdvance = pageCount === undefined ? !browse?.notice && caseCorpus?.truncated === true : page < pageCount;
+  const showPager = snapshotCases.length > 0 && (page > 1 || canAdvance);
+  const caseRecords = browse?.results ?? snapshotCases;
   const selection = referenceSelection?.taskId === task?.id ? referenceSelection : null;
   const activeRecord = caseRecords.find(record => selection?.key === referenceKey(record))
-    ?? caseRecords.find(record => citedEvidence.has(record.refId))
+    ?? (page === 1 ? snapshotCases.find(record => citedEvidence.has(record.refId)) : undefined)
     ?? caseRecords[0];
   const selectedQuote = activeRecord && selection?.key === referenceKey(activeRecord) ? selection?.quote : undefined;
+
+  function showSnapshot() {
+    cancelPageRequest();
+    setCaseBrowse(task ? { taskId: task.id, page: 1, count } : null);
+    setReferenceSelection(null);
+  }
+
+  async function loadCasePage(target: number) {
+    if (!task || !result || pageRequest.current || target < 1 || target === page) return;
+    if (target === 1) { showSnapshot(); return; }
+    const previous = { taskId: task.id, page, count, results: browse?.results };
+    const request = new AbortController();
+    pageRequest.current = request;
+    setCaseBrowse({ ...previous, loading: target });
+    try {
+      const data = await getAssistantCasePage(task.id, target, request.signal);
+      if (request.signal.aborted || !mounted.current) return;
+      if (data.page !== target || data.pageSize !== CASE_PAGE_SIZE || !Number.isSafeInteger(data.count)
+          || data.count < 0 || !Array.isArray(data.results) || data.results.length > CASE_PAGE_SIZE
+          || data.results.some(record => !record || !Number.isSafeInteger(record.id) || typeof record.title !== "string")) {
+        throw new Error("Invalid case page");
+      }
+      setReferenceSelection(null);
+      if (!data.results.length) {
+        setCaseBrowse({ taskId: task.id, page: 1, count: data.count, notice: "该页没有更多医案，已返回第 1 页。" });
+      } else {
+        setCaseBrowse({ taskId: task.id, page: target, count: data.count, results: data.results });
+      }
+    } catch (cause) {
+      if (request.signal.aborted || !mounted.current) return;
+      const message = cause instanceof ApiError && cause.status === 409
+        ? "医案库版本已变化。请刷新页面或重新检索，原回答和引用仍保留在第 1 页。"
+        : cause instanceof ApiError && cause.status === 404
+          ? "任务不存在或当前账号无法访问。请刷新页面后重试。"
+          : "暂时无法读取医案，请稍后重试。";
+      setCaseBrowse({ ...previous, failure: { target, message } });
+    } finally {
+      if (pageRequest.current === request) pageRequest.current = null;
+    }
+  }
 
   useEffect(() => {
     if (selection?.focus && referenceHeading.current) {
@@ -229,11 +304,10 @@ export function ResearchAssistantPage() {
     }
   }, [selection]);
 
-  function chooseReference(record: ReferenceCase, options?: { quote?: string; focus?: boolean }) {
+  function chooseReference(record: ReferenceCase, options?: { citation: true; quote?: string }) {
     if (!task) return;
-    setReferenceSelection({
-      taskId: task.id, key: referenceKey(record), quote: options?.quote, focus: Boolean(options?.focus),
-    });
+    if (options?.citation) showSnapshot();
+    setReferenceSelection({ taskId: task.id, key: referenceKey(record), quote: options?.quote, focus: true });
   }
 
   function returnToAnswer() {
@@ -315,18 +389,18 @@ export function ResearchAssistantPage() {
                   <h3 className="section-title-sm">{direct ? "原案直接摘录" : result.answerMode === "verbatim" ? "仲景 1.5B · 证据摘录" : "模型回答"}</h3>
                   {result.answerMode === "verbatim" ? result.answer.split("\n").map((line, index) => {
                     const ref = result.quoteReferences?.[index];
-                    const record = ref ? caseRecords.find(item => item.refId === ref) : undefined;
+                    const record = ref ? snapshotCases.find(item => item.refId === ref) : undefined;
                     return <div className="assistant-answer" key={index}>
                       <p>{line}</p>
-                      {record && <button type="button" className="assistant-source" aria-controls={REVIEW_SOURCE_ID} onClick={() => chooseReference(record, { quote: line, focus: true })}>
+                      {record && <button type="button" className="assistant-source" aria-controls={REVIEW_SOURCE_ID} onClick={() => chooseReference(record, { citation: true, quote: line })}>
                         <Search size={14} />查看出处 · {record.title}
                       </button>}
                     </div>;
                   }) : <>
                     <p className="assistant-answer">{result.answer}</p>
-                    {caseRecords.filter(record => citedEvidence.has(record.refId)).map(record =>
+                    {snapshotCases.filter(record => citedEvidence.has(record.refId)).map(record =>
                       <button type="button" key={referenceKey(record)} className="assistant-source" aria-controls={REVIEW_SOURCE_ID}
-                        onClick={() => chooseReference(record, { focus: true })}><Search size={14} />查看出处 · {record.title}</button>)}
+                        onClick={() => chooseReference(record, { citation: true })}><Search size={14} />查看出处 · {record.title}</button>)}
                   </>}
                   <p className="section-help">{!direct && <>{result.model?.name ?? "未知模型"} · {result.model?.version ?? "版本未知"} · </>}请核对引用，勿用于临床决策。</p>
                 </>}
@@ -337,23 +411,37 @@ export function ResearchAssistantPage() {
                 </p>}
                 {!result.answer && <p className="section-help">检索完成，以下为本次参考记录。</p>}
                 {result.uncertainties?.map((item, index) => <p className="notice-info" key={index}>{item}</p>)}
-                {result.evidence?.caseCorpus && (result.evidence.caseCorpus.available ? <p className="section-help">关键词命中 {result.evidence.caseCorpus.matchedCount} 条 · 展示 {(result.evidence.cases ?? []).length} 条（含手动选择）。命中按记录计，可能包含复诊或否定描述。</p> : <p className="notice-info">参考医案库暂不可用，本次仅展示知识目录记录。</p>)}
-                {result.evidence?.truncated && <p className="notice-info">命中记录超过本次展示上限，当前展示相关度最高的医案与关系记录。</p>}
-                <h3 className="section-title-sm">参考医案 · {caseRecords.length} 条</h3>
-                {caseRecords.length ? <ul className="assistant-review-choices">
+                {caseCorpus && (caseCorpus.available ? <p className="section-help">关键词命中 {caseCorpus.matchedCount} 条，按记录计，可能包含复诊或否定描述。{snapshotCases.some(record => record.selected) && "手动选择的医案保留在第 1 页。"}</p> : <p className="notice-info">参考医案库暂不可用，本次仅展示知识目录记录。</p>)}
+                {result.evidence?.truncated && !caseCorpus?.truncated && <p className="notice-info">目录关系超过本次展示上限，仅展示部分记录。</p>}
+                <h3 className="section-title-sm">参考医案 · 本页 {caseRecords.length} 条</h3>
+                {showPager && <p className="section-help">每页 {CASE_PAGE_SIZE} 条。后续页仅供查阅，不改变回答和引用。</p>}
+                {caseRecords.length ? <ul className="assistant-review-choices" id="assistant-case-list" aria-busy={Boolean(browse?.loading)}>
                   {caseRecords.map(record => <li key={referenceKey(record)}>
                     <button type="button" className="assistant-review-choice" aria-controls={REVIEW_SOURCE_ID}
-                      aria-current={activeRecord === record ? "true" : undefined}
-                      onClick={() => chooseReference(record, { focus: true })}>
+                      aria-current={activeRecord === record ? "true" : undefined} disabled={Boolean(browse?.loading)}
+                      onClick={() => chooseReference(record)}>
                       <span>{record.title}{record.visitStage && record.visitStage !== record.title ? " · " + record.visitStage : ""}</span>
-                      {citedEvidence.has(record.refId) && <span className="status-badge assistant-cited">已引用</span>}
+                      {page === 1 && citedEvidence.has(record.refId) && <span className="status-badge assistant-cited">已引用</span>}
                     </button>
                   </li>)}
                 </ul> : <p className="section-help">没有命中参考医案，可以更换症状、证型或分类。</p>}
+                {showPager && <nav className="assistant-case-pager" aria-label="参考医案分页">
+                  <button className="btn btn-secondary" type="button" aria-controls="assistant-case-list"
+                    disabled={page === 1 || Boolean(browse?.loading)} onClick={() => void loadCasePage(page - 1)}>上一页</button>
+                  <span role="status">{browse?.loading ? `正在读取第 ${browse.loading} 页…` :
+                    pageCount === undefined ? `第 ${page} 页` : `第 ${page} / ${pageCount} 页 · 共 ${count} 条`}</span>
+                  <button className="btn btn-secondary" type="button" aria-controls="assistant-case-list"
+                    disabled={!canAdvance || Boolean(browse?.loading)} onClick={() => void loadCasePage(page + 1)}>下一页</button>
+                </nav>}
+                {browse?.notice && <p className="section-help" role="status">{browse.notice}</p>}
+                {pageFailure && <div className="notice-error" role="alert">
+                  <p>{pageFailure.message}</p>
+                  <button className="btn btn-secondary" type="button" onClick={() => void loadCasePage(pageFailure.target)}>重试翻页</button>
+                </div>}
                 {allEvidence.length > 0 && <><h3 className="section-title-sm">知识目录证据 · {allEvidence.length} 条</h3><ul className="proteomics-pathways">{allEvidence.map((item) => <li key={item.refId}><strong>{citedEvidence.has(item.refId) ? "已引用 · " : ""}{item.title}</strong><span>{item.detail}</span></li>)}</ul></>}
               </div>
               {activeRecord && <section className="assistant-review-source" id={REVIEW_SOURCE_ID} aria-label="原案对照">
-                <p className="section-help">原案对照 · 本次任务保存的证据</p>
+                <p className="section-help">原案对照 · {page === 1 ? "本次任务保存的证据" : `第 ${page} 页补充医案，非原回答引用`}</p>
                 <h3 className="section-title-sm assistant-review-source-heading" ref={referenceHeading} tabIndex={-1}>{activeRecord.title}</h3>
                 {activeRecord.visitStage && activeRecord.visitStage !== activeRecord.title && <p className="section-help">诊次：{activeRecord.visitStage}</p>}
                 {activeRecord.originalExcerpt && <label className="assistant-entity-toggle">
