@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import type { CaseKnowledgeGraph, ClinicalGraphEdge } from "../api/case-visualization";
 import { getAllCaseGraphPages, getCaseGraphPage, type CaseGraphNode } from "../api/case-visualization";
@@ -12,24 +13,24 @@ import {
   type RoutedEdge,
 } from "./caseNetworkLayout";
 
-const defaultKinds: Record<string, { label: string; color: string }> = {
-  western_diagnosis: { label: "病", color: "#275590" },
-  tcm_diagnosis: { label: "病", color: "#275590" },
-  syndrome: { label: "证", color: "#744a96" },
-  symptom: { label: "症／体征", color: "#9e4867" },
-  tongue: { label: "症／体征", color: "#9e4867" },
-  pulse: { label: "症／体征", color: "#9e4867" },
-  treatment: { label: "治", color: "#237454" },
-  prescription: { label: "诊次处方", color: "#a15c35" },
-  formula: { label: "方", color: "#aa482b" },
-  herb: { label: "药", color: "#147386" },
+const kinds: Record<string, { label: string; color: string }> = {
+  western_diagnosis: { label: "病名", color: "#275590" },
+  tcm_diagnosis: { label: "病名", color: "#275590" },
+  syndrome: { label: "证型", color: "#744a96" },
+  symptom: { label: "症状／体征", color: "#9e4867" },
+  tongue: { label: "症状／体征", color: "#9e4867" },
+  pulse: { label: "症状／体征", color: "#9e4867" },
+  treatment: { label: "治法", color: "#946514" },
+  prescription: { label: "诊次处方", color: "#58667c" },
+  formula: { label: "方剂", color: "#b8492d" },
+  herb: { label: "药物", color: "#167ca8" },
 };
-const defaultRelationColors: Record<string, string> = {
+const relationColors: Record<string, string> = {
   differentiation: "#6f4a91",
   manifestation: "#b35b45",
   basis: "#8d5b44",
   syndrome_manifestation: "#b35b45",
-  treatment: "#2b755a",
+  treatment: "#90671e",
   disease_correspondence: "#47668c",
   choice: "#9b6037",
   base: "#a54137",
@@ -39,8 +40,6 @@ const defaultRelationColors: Record<string, string> = {
   addition: "#b3772f",
   addition_basis: "#a3551c",
 };
-const desktopKinds = { ...defaultKinds, treatment: { ...defaultKinds.treatment, color: "#85601b" } };
-const desktopRelations = { ...defaultRelationColors, treatment: "#90671e" };
 
 // Fit only the display frame. Keep the original node coordinates, paths and label routing.
 function graphFrame(layout: NetworkLayout, edges: RoutedEdge[]) {
@@ -96,7 +95,63 @@ function groupEdges(rows: ClinicalGraphEdge[]) {
     right.rows.length - left.rows.length || left.label.localeCompare(right.label, "zh-CN"));
 }
 
+type NodePreview = { node: CaseGraphNode; anchor: HTMLButtonElement };
 
+function NodeTooltip({ id, preview, groups, visitTitle, relatedTitle }: {
+  id: string;
+  preview: NodePreview;
+  groups: GroupedEdge[];
+  visitTitle: (id: string) => string;
+  relatedTitle: (id: string) => string;
+}) {
+  const { node, anchor } = preview;
+  const kind = kinds[node.type];
+  const card = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = card.current;
+    if (!element) return;
+    const dot = anchor.getBoundingClientRect();
+    const label = anchor.querySelector(".case-clinical-label")?.getBoundingClientRect() ?? dot;
+    const { width, height } = element.getBoundingClientRect();
+    const right = Math.max(dot.right, label.right) + 12;
+    const left = Math.min(dot.left, label.left) - width - 12;
+    const x = right + width <= window.innerWidth - 10 ? right : left;
+    const y = dot.top + (dot.height - height) / 2;
+    element.style.left = Math.max(10, Math.min(x, window.innerWidth - width - 10)) + "px";
+    element.style.top = Math.max(10, Math.min(y, window.innerHeight - height - 10)) + "px";
+  }, [anchor]);
+
+  const links = groups.filter(edge => edge.source === node.id || edge.target === node.id);
+  const rows = links.flatMap(edge => edge.rows);
+  const visits = [...new Set(rows.map(row => row.visitId).filter(Boolean))];
+  const related = [...new Set(links.map(edge => edge.source === node.id ? edge.target : edge.source))];
+  const properties = Object.entries(node.properties).filter(([, value]) => value != null && String(value).trim());
+  // A dose belongs to a prescription in one visit, never to the herb in general.
+  if (node.type === "herb" && visits.length === 1) {
+    const medicines = rows.filter(row => row.type === "composition" || row.type === "addition");
+    const doses = [...new Set(medicines.map(row => row.properties.dose).filter(Boolean))];
+    const preparations = [...new Set(medicines.map(row => row.properties.preparation).filter(Boolean))];
+    if (doses.length) properties.push(["本诊剂量", doses.join(" / ")]);
+    if (preparations.length) properties.push(["本诊用法", preparations.join(" / ")]);
+  }
+  return createPortal(
+    <div ref={card} id={id} role="tooltip" className="case-node-tooltip">
+      <div className="case-node-tooltip-heading">
+        <i style={{ background: kind?.color }} />
+        <strong>{node.label}</strong>
+        <span style={{ color: kind?.color }}>{node.typeLabel || kind?.label}</span>
+      </div>
+      <dl>
+        {properties.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+        <div><dt>直接关联</dt><dd>{related.slice(0, 3).map(relatedTitle).join("、")}
+          {related.length > 3 && ` 等 ${related.length} 个实体`}</dd></div>
+        {visits.length > 0 && <div><dt>来源诊次</dt>
+          <dd>{visits.length === 1 ? visitTitle(visits[0]) : `共 ${visits.length} 个诊次`}</dd></div>}
+      </dl>
+    </div>,
+    document.body,
+  );
+}
 
 export function CaseClinicalNetwork({
   graph,
@@ -112,8 +167,6 @@ export function CaseClinicalNetwork({
   const canvas = useRef<HTMLCanvasElement>(null);
   const evidence = useRef<HTMLDivElement>(null);
   const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 1200px)").matches);
-  const kinds: typeof defaultKinds = desktop ? desktopKinds : defaultKinds;
-  const relationColors: typeof defaultRelationColors = desktop ? desktopRelations : defaultRelationColors;
   useEffect(() => {
     const media = window.matchMedia("(min-width: 1200px)");
     const update = () => setDesktop(media.matches);
@@ -125,6 +178,8 @@ export function CaseClinicalNetwork({
   const [entity, setEntity] = useState("");
   const [visit, setVisit] = useState("");
   const [relation, setRelation] = useState("");
+  const tooltipId = useId();
+  const [preview, setPreview] = useState<NodePreview | null>(null);
   const [selectedNode, setSelectedNode] = useState("");
   const [selectedEdge, setSelectedEdge] = useState("");
   const [listLimit, setListLimit] = useState(30);
@@ -304,17 +359,29 @@ export function CaseClinicalNetwork({
     }
     return ids;
   }, [routing.edges]);
+  useLayoutEffect(() => { setPreview(null); }, [layout, expanded, zoom]);
+  useEffect(() => {
+    if (!preview) return;
+    const dismiss = () => setPreview(null);
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    return () => {
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [preview]);
+
   const activeEdge = filteredGroups.find(edge => edge.id === selectedEdge);
   const activeNode = nodes.get(selectedNode);
   const visibleKinds = useMemo(() => [...new Map(layoutNodes.flatMap(node => {
     const kind = kinds[node.type];
     return kind ? [[kind.label, { key: node.type, ...kind }] as const] : [];
-  })).values()], [layoutNodes, kinds]);
+  })).values()], [layoutNodes]);
   const visibleRelations = useMemo(() => [...new Map(filteredGroups.map(edge => [edge.type, {
     key: edge.type,
     label: edge.label,
     color: relationColors[edge.type] ?? "#61798c",
-  }])).values()], [filteredGroups, relationColors]);
+  }])).values()], [filteredGroups]);
   const medicationRows = useMemo(() => {
     const byHerb = new Map<string, ClinicalGraphEdge[]>();
     for (const edge of scopeRows) {
@@ -359,15 +426,19 @@ export function CaseClinicalNetwork({
     if (!expanded) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [expanded]);
+
+  useEffect(() => {
+    if (!expanded && !preview) return;
     function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") setExpanded(false);
+      if (event.key !== "Escape") return;
+      if (preview) setPreview(null);
+      else setExpanded(false);
     }
     window.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [expanded]);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [expanded, preview]);
 
   useEffect(() => {
     const context = canvas.current?.getContext("2d");
@@ -403,7 +474,7 @@ export function CaseClinicalNetwork({
     }
     context.globalAlpha = 1;
     context.setLineDash([]);
-  }, [frame, layout.width, routing.edges, selectedEdge, selectedNode, relationColors]);
+  }, [frame, layout.width, routing.edges, selectedEdge, selectedNode]);
 
   function resetSelection() {
     setSelectedNode("");
@@ -541,8 +612,6 @@ export function CaseClinicalNetwork({
             const dose = node.type === "herb" ? inlineDose(node.id) : "";
             const label = node.type === "prescription" ? prescriptionCaption(source)
               : baseFormulas.has(node.id) ? `基础方 · ${node.label}` : node.label;
-            const glyph = node.type === "prescription" ? "处方"
-              : mode === "visit" && addedHerbs.has(node.id) ? "加药" : kind?.label.split("／")[0] ?? source.typeLabel;
             return <button type="button" key={node.id} className="case-clinical-node"
               data-addition={addedHerbs.has(node.id)} data-dim={Boolean(selectedNode && !adjacent.has(node.id))}
               style={{
@@ -551,9 +620,18 @@ export function CaseClinicalNetwork({
                 color: kind?.color,
               }}
               aria-label={`${kind?.label ?? source.typeLabel} · ${nodeTitle(node.id)}${dose ? " " + dose : ""}`}
-              aria-pressed={selectedNode === node.id} title={nodeTitle(node.id)}
-              onClick={() => { setSelectedEdge(""); setSelectedNode(selectedNode === node.id ? "" : node.id); }}>
-              <span className="case-clinical-dot"><b>{glyph}</b></span>
+              aria-pressed={selectedNode === node.id}
+              aria-describedby={preview?.node.id === node.id ? tooltipId : undefined}
+              onPointerEnter={event => {
+                if (event.pointerType !== "touch") setPreview({ node: source, anchor: event.currentTarget });
+              }}
+              onPointerLeave={() => setPreview(null)}
+              onFocus={event => {
+                if (event.currentTarget.matches(":focus-visible")) setPreview({ node: source, anchor: event.currentTarget });
+              }}
+              onBlur={() => setPreview(null)}
+              onClick={() => { setPreview(null); setSelectedEdge(""); setSelectedNode(selectedNode === node.id ? "" : node.id); }}>
+              <span className="case-clinical-dot" aria-hidden="true" />
               <span className="case-clinical-label" data-dose={Boolean(dose)}
                 data-above={labelsAbove.has(node.id)} data-left={point.x === frame.sideLabelX && !labelsAbove.has(node.id)}>
                 {label}
@@ -563,6 +641,11 @@ export function CaseClinicalNetwork({
           })}
         </div>
       </div>
+      {preview && <NodeTooltip id={tooltipId} preview={preview} groups={filteredGroups} visitTitle={visitTitle}
+        relatedTitle={id => {
+          const related = nodes.get(id);
+          return related?.type === "prescription" ? prescriptionCaption(related) : nodeTitle(id);
+        }} />}
       <div ref={evidence} className="case-clinical-details case-clinical-evidence" aria-live="polite">
         <h4>{activeEdge ? "关系与证据" : activeNode ? "实体详情" : "来源与证据"}</h4>
         {activeEdge ? <>
@@ -606,7 +689,7 @@ export function CaseClinicalNetwork({
             setMode("entity");
             resetFilters();
           }}>以此实体为中心</button>}
-        </> : <p>{layoutNodes.length} 个实体 · {filteredGroups.length} 条原始关系。点击节点或关系查看方向、证据与来源。</p>}
+        </> : <p>{layoutNodes.length} 个实体 · {filteredGroups.length} 条原始关系。悬停实体查看属性，点击节点或关系查看方向、证据与来源。</p>}
       </div>
       <details className="case-clinical-links"><summary>原始关系明细（{filteredGroups.length}）</summary>
         <ul>{filteredGroups.slice(0, listLimit).map(edge => <li key={edge.id}><button type="button" onClick={() => {
