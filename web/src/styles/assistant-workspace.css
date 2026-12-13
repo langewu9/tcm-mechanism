@@ -212,3 +212,66 @@
 @media(max-width:1199px){
   #yz-assistant{padding-bottom:60px}
 }
+
+/* Keep the question and the latest evidence visible together on desktop. */
+.assistant-research { overflow-wrap: anywhere; }
+.assistant-research .workspace-split-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.assistant-research :is(.case-form-fields, .form-label, .assistant-task-result) { grid-template-columns: minmax(0, 1fr); }
+.assistant-research .field { min-width: 0; }
+.assistant-research .case-form-fields { padding: 16px 20px; gap: 13px; }
+.assistant-research .case-form-footer { padding: 14px 20px; gap: 10px; }
+.assistant-research .case-form-footer p { flex-basis: 125px; }
+.assistant-research .assistant-catalog summary,
+.assistant-research .assistant-prompt-label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.assistant-research .assistant-prompt-label { margin-bottom: -6px; }
+.assistant-research .assistant-catalog summary { padding: 18px; cursor: pointer; font-weight: 600; }
+.assistant-research .assistant-catalog summary:focus-visible { outline-offset: -6px; }
+.assistant-research .assistant-catalog summary::after { content: "＋"; }
+.assistant-research .assistant-catalog[open] summary::after { content: "－"; }
+.assistant-research .assistant-catalog summary span,
+.assistant-research .assistant-prompt-label button { margin-left: auto; color: var(--color-cinnabar); font-size: 14px; }
+.assistant-research .assistant-prompt-label button { border: none; background: transparent; padding: 2px 0; }
+.assistant-research .assistant-prompt-label button::before { content: none; }
+.assistant-research .assistant-prompt-label button:hover { text-decoration: underline; }
+.assistant-research .assistant-entity-results { margin: 0 18px; padding: 5px; }
+.assistant-research .assistant-task-result { margin-top: 0; padding: 18px 20px 22px; }
+.assistant-research .case-list-heading { margin-bottom: 2px; padding-top: 0; }
+.assistant-research .assistant-answer { background: #faf3e6; border-left: 3px solid var(--color-cinnabar); padding: 14px 16px; }
+.assistant-research .assistant-cited { background: #f5e6dc; border-color: #dbbaa7; color: #953322; }
+.assistant-research .assistant-source {
+  display: inline-flex;
+  max-width: 100%;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  color: var(--color-cinnabar);
+  font-size: 14px;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 0;
+}
+.assistant-research .assistant-source svg { flex: none; }
+.assistant-research .assistant-source:hover { text-decoration: underline; }
+.assistant-research .assistant-source::before { content: none; }
+.assistant-research .case-reference-evidence { scroll-margin-top: 96px; }
+.assistant-research .case-reference-evidence:focus-within { border-color: var(--color-cinnabar); }
+@media (min-width: 1280px) {
+  .app-frame .assistant-research.workspace-split {
+    grid-template-columns: minmax(380px, .92fr) minmax(0, 1.2fr);
+    --workspace-split-height: clamp(530px, calc(100dvh - 240px), 910px);
+  }
+}
+@media (max-width: 560px) {
+  /* The shared footer becomes a column here; its flex basis would be a height. */
+  .assistant-research .case-form-footer p { flex: none; }
+  .assistant-research .panel-header { flex-wrap: nowrap; gap: 10px; }
+  .assistant-research :is(.panel-header, .case-form-fields, .case-form-footer, .assistant-task-result, .assistant-catalog summary) { padding: 16px; }
+  .assistant-research .assistant-entity-results { margin-inline: 11px; }
+  .assistant-research .assistant-answer, .assistant-research .case-reference-evidence { padding: 12px; }
+}
+@media (pointer: coarse) {
+  .assistant-research .assistant-prompt-label button, .assistant-research .assistant-source { min-height: 44px; }
+}

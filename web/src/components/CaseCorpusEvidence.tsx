@@ -1,9 +1,9 @@
 import type { ReferenceCase } from "../api/caseCorpus";
 import "../styles/case-library.css";
 
-export function CaseCorpusEvidence({ records, citations = [] }: { records: ReferenceCase[]; citations?: string[] }) {
-  return <div className="case-corpus-evidence">{records.map(record => <details className="case-reference-evidence" key={record.refId}>
-    <summary>{citations.includes(record.refId) && <span className="status-badge status-success">已引用</span>}{record.title}</summary>
+export function CaseCorpusEvidence({ records, citations = [], sourcePrefix }: { records: ReferenceCase[]; citations?: string[]; sourcePrefix?: string }) {
+  return <div className="case-corpus-evidence">{records.map(record => <details className="case-reference-evidence" key={record.refId} id={sourcePrefix && sourcePrefix + record.id}>
+    <summary>{citations.includes(record.refId) && <span className="status-badge assistant-cited">已引用</span>}{record.title}</summary>
     <p className="section-help">{record.recordStatus || "未标注人工核校状态"}</p>
     <dl className="case-reference-fields">{Object.entries(record.clinicalFeatures ?? {}).map(([field, value]) => <div key={field} className={value.length > 100 ? "case-reference-wide" : undefined}><dt>{field}</dt><dd>{value}</dd></div>)}</dl>
     {record.originalExcerpt && <div><h4 className="section-title-sm">原案摘录</h4><p className="case-reference-text">{record.originalExcerpt}</p></div>}

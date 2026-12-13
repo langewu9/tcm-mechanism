@@ -46,7 +46,7 @@ export function AssistantWorkspacePage() {
       </div>
       <div className="ya-context">
         <span className="ya-private"><ShieldCheck />本地演示 · 不入库</span>
-        <Link className="ya-button" to="/assistant?assistantView=research">正式检索与最近任务<ArrowUpRight /></Link>
+        <Link className="ya-button ya-primary" to="/assistant?assistantView=research">正式检索与模型问答<ArrowUpRight /></Link>
       </div>
     </header>
     <div hidden={rag}>
