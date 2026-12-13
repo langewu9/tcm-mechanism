@@ -65,7 +65,8 @@ pnpm dev --host 127.0.0.1 --port 5173 --strictPort
 | 医案库 `/cases` | `pages/CaseLibraryPage.tsx` → `CasesPage.tsx` | 参考库默认打开，个人医案为子页。`?record=来源编号` 初始化检索并选择首条结果 |
 | 智能分析 `/analysis` | `pages/IntelligentAnalysisPage.tsx` → `components/CaseVisualizationWorkspace.tsx`、`pages/AnalysisPage.tsx`、`components/AnalysisVisualizationGuide.tsx` | `analysisView=cases/text/guide` 对应医案可视化、证候与网络药理分析、可视化指南 |
 | 网络图谱 `/visualization`、`/network-pharmacology` | `pages/NetworkPharmacologyPage.tsx`、`components/KnowledgeNetworkGraph.tsx` | 网络药理、Reactome、STRING 与任务结果 |
-| 助手 `/assistant` | `pages/ResearchAssistantPage.tsx`、`components/AssistantWidget.tsx` | 独立页面与浮窗分开，保留证据和授权 |
+| 远志助手 `/assistant` | `pages/AssistantWorkspacePage.tsx`、`components/assistant/`、`styles/assistant-workspace.css` | 医案智能抽取与 RAG 检索问答演示 |
+| 正式检索 `/assistant?assistantView=research` | `pages/ResearchAssistantPage.tsx`、`components/AssistantWidget.tsx` | 继续使用原检索、证据、最近任务和模型授权 |
 | 演示图库 `/demo` | `pages/DemoCenterPage.tsx`、`components/RDemoGallery.tsx` | 合成演示与公开示例分开，保留预览与下载 |
 | 系统管理 `/admin`、`/admin/sources` | `pages/AdminOverviewPage.tsx`、`SourcesPage.tsx` | 权限、数据源状态及操作确认 |
 
@@ -75,6 +76,13 @@ pnpm dev --host 127.0.0.1 --port 5173 --strictPort
 - 页面局部样式优先查 `styles/case-library.css`、`intelligent-analysis.css`、`case-visualization.css`、`chart-gallery.css`。修改全局 `.panel`、`.btn`、`.field` 前先查覆盖范围。`SubviewTabs.tsx` 管理键盘切换和隐藏面板，部分结果需要在切换后继续轮询。
 - 桌面侧栏从 1200 px 起显示，展开 18rem、收起 5rem，状态保存在 `tcm.sidebar.collapsed`。窄屏底栏按导航数组下标取首页、检索、蛋白、分析、图谱。调整菜单顺序时同步检查移动端。
 - 1280 px 起常规工作区双栏独立滚动。医案库高度和智能分析最小高度都使用 `100dvh - 168px`，医案库最小高度为 520 px。医案分析从 1200 px 起横排方法、并排配置，921 至 1199 px 保留左侧方法栏，920 px 及以下转单栏。页头变高时重点检查内容底部与滚动边界。
+
+## 远志助手的演示范围与核对步骤
+
+- 从工作区进入「远志助手」。演示仅在浏览器内使用 4 例、5 诊合成医案和有限词表。输入请用脱敏文本。刷新会清除草稿和核对进度。工作区照常检查登录及服务状态，演示操作不读取医案库、不提交任务、不调用模型。
+- 切换 `PF-001` 初诊和二诊，核对麦冬原文与用量分别为 6 g 和 9 g。二诊「去炙甘草」应保留在原文中，抽取清单不列入本诊用药。图谱沿用六类实体配色，悬停看属性，点击核对原词。连线仅示意同诊记录，不写入正式图谱。
+- `/assistant?assistantView=rag` 展示检索与引证交互。点击「复诊方药变化」和引文 2，右侧应显示二诊原文。「带入智能抽取」定位该诊。「检索相似医案」按共有症状排序，排除同一病例。可从项目根目录执行 `node web/tests/assistant-demo.cjs` 检查样例逻辑。
+- 「正式检索与最近任务」、医案库、悬浮助手和总览中的原助手任务进入正式流程。正式页沿用原有检索和任务保存行为，演示草稿不随链接传入。
 
 ## 医案图谱的当前行为
 
