@@ -359,7 +359,7 @@ export function ResearchAssistantPage() {
                 {activeRecord.originalExcerpt && <label className="assistant-entity-toggle">
                   <input type="checkbox" name="sourceColors" checked={showSourceColors}
                     onChange={event => setShowSourceColors(event.target.checked)} />
-                  <span>按分类标色 <small>只标原文中能核对的字段</small></span>
+                  <span>按分类标色 <small>仅标原文词语，颜色供定位，不代表人工核校</small></span>
                 </label>}
                 <CaseCorpusEvidenceDetail record={activeRecord} excerptFirst highlightQuote={selectedQuote} showColors={showSourceColors} />
                 <button type="button" className="btn btn-secondary assistant-review-return" onClick={returnToAnswer}>返回回答与证据</button>

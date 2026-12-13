@@ -10,9 +10,9 @@ export function CaseCorpusEvidenceDetail({ record, excerptFirst = false, highlig
   const { segments, legend } = decorateReferenceExcerpt(text || "", record.clinicalFeatures, { showColors, quote: highlightQuote });
   const excerpt = text ? <div className="case-reference-excerpt">
     <h4 className="section-title-sm">原案摘录</h4>
-    {showColors && (legend.length ? <ul className="assistant-entity-legend" aria-label="已标出的原案字段">
+    {showColors && (legend.length ? <ul className="assistant-entity-legend" aria-label="已标出的原案词语">
       {legend.map(kind => <li key={kind.label} className="assistant-entity-color" style={{ "--case-kind": kind.color } as CSSProperties}>{kind.label}</li>)}
-    </ul> : <p className="section-help">这段摘录没有可以和原文逐字核对的分类字段。</p>)}
+    </ul> : <p className="section-help">这段摘录没有能确认类别的词语，保留原文。</p>)}
     <p className="case-reference-text">{segments.map(part => {
       const style = part.category ? { "--case-kind": part.category.color } as CSSProperties : undefined;
       if (part.quoted) return <mark key={part.start}

@@ -7,17 +7,56 @@ require.extensions['.ts']=(module,filename)=>module._compile(compile(filename),f
 const {ApiError}=load('./src/api/client.ts');
 const {datasetUploadErrorMessage}=load('./src/utils/validation-errors.ts');
 const {decorateReferenceExcerpt}=load('./src/components/caseEvidenceHighlights.ts');
-const labeledText='西医病名：合成病名\r\n主诉：否认胸痛。\n证型：合成证型\n治法：合成治法\n方剂名称：合成方\n方药（含剂量）：样例药 6 g\n既往史：合成病名\n药物：截断值…\n症状：不同的词';
-const labeledFields={'西医病名':'合成病名','主诉':'否认胸痛。','证型':'合成证型','治法':'合成治法','方剂名称':'合成方','方药（含剂量）':'样例药 6 g','既往史':'合成病名','药物':'截断值…','症状':'不匹配'};
-const decorated=decorateReferenceExcerpt(labeledText,labeledFields,{showColors:true,quote:'胸痛。'});
-assert.equal(decorated.segments.map(s=>s.text).join(''),labeledText, 'Colour never changes the saved words or whitespace');
+const words=(text,fields={},quote='')=>{
+  const result=decorateReferenceExcerpt(text,fields,{showColors:true,quote});
+  assert.equal(result.segments.map(s=>s.text).join(''),text,'Never rewrite the source, including CRLF or spaces');
+  return result.segments.filter(s=>s.category).map(s=>[s.text,s.category.label]);
+};
+const labeledFields={
+  西医病名:'肺纤维化',主诉:'反复干咳3周，活动后气短，否认胸痛、发热。',证型:'气阴两虚证',
+  治法治则:'益气养阴',方剂名称:'麦门冬汤加减','方药（含剂量）':'麦冬 6 g、炙甘草 3 克，停用黄芪',
+  既往史:'肺纤维化',药物:'截断值…',症状:'不同的词',
+};
+const labeledText=Object.entries(labeledFields).map(([k,v])=>k+'：'+v).join('\r\n');
+assert.deepEqual(words(labeledText,labeledFields),[
+  ['肺纤维化','病名'],['干咳','症状'],['气短','症状'],['气阴两虚证','证型'],
+  ['益气养阴','治法'],['麦门冬汤','方剂'],['麦冬','药物'],['炙甘草','药物'],
+],'Six exact categories; no durations, negated list, history, amounts or surrounding prose');
+const decorated=decorateReferenceExcerpt(labeledText,labeledFields,{showColors:true,quote:'干咳3周，活动后气短'});
 assert.deepEqual(decorated.legend.map(x=>x.label),['病名','症状','证型','治法','方剂','药物']);
-assert.equal(decorated.segments.filter(s=>s.category?.label==='病名').map(s=>s.text).join(''),'合成病名', 'Unlabelled or unrelated repeats are not coloured');
-assert.equal(decorated.segments.filter(s=>s.category?.label==='症状').map(s=>s.text).join(''),'否认胸痛。','Negation remains part of the original field');
-assert.equal(decorated.segments.filter(s=>s.quoted).map(s=>s.text).join(''),'胸痛。','Citation highlight coexists with field colour');
-assert.ok(!decorated.segments.some(s=>s.category&&s.text==='截断值…'));
-assert.equal(decorateReferenceExcerpt(labeledText,labeledFields,{quote:'胸痛。'}).legend.length,0,'Off by default');
-assert.equal(decorateReferenceExcerpt('症状：病案。',{'症状':99},{showColors:true}).legend.length,0,'Malformed legacy fields are not coloured');
+assert.equal(decorated.segments.filter(s=>s.quoted).map(s=>s.text).join(''),'干咳3周，活动后气短');
+assert.equal(decorateReferenceExcerpt(labeledText,labeledFields).legend.length,0,'Off by default');
+assert.deepEqual(words('主诉：否认发热、胸痛，但活动后气短，干咳待查，疑似咽炎。'),[['气短','症状']]);
+assert.deepEqual(words('患者干咳伴气短，否认发热。胸痛？\n未服黄芪、麦冬，但仍用炙甘草 3g。'),[['干咳','症状'],['气短','症状'],['炙甘草','药物']]);
+assert.deepEqual(words('现病史：家属有咳嗽，仍有气短。父亲有中风。陪诊人诉干咳。'),[]);
+assert.deepEqual(words('现病史：母亲有中风，患者仍有干咳。'),[['干咳','症状']]);
+assert.deepEqual(words('否认咳嗽，咳痰，胸痛。疑似气阴两虚证，肺气虚证。'),[]);
+assert.deepEqual(words('否认胸痛，仍有干咳。否认咳嗽,咳痰。气短。胸痛？咽干。'),[['干咳','症状'],['气短','症状'],['咽干','症状']]);
+assert.deepEqual(words('主诉：干咳（－）。气短(-)。咳嗽（−）。'),[]);
+for (const label of ['药物','具体药物','药物标签','中药处方内容']) {
+  for (const instruction of ['每日一剂','水煎服','饭后服用','暂缺']) {
+    assert.deepEqual(words(label+'：'+instruction+'。',{[label]:instruction}),[],'Directions are not drug names');
+  }
+}
+assert.deepEqual(words('处方与药物原文：麦门冬汤加减，含炙甘草6克、黄芪10g。'),[['麦门冬汤','方剂'],['炙甘草','药物'],['黄芪','药物']]);
+assert.deepEqual(words('中药处方内容：按原方，留意反应。',{中药处方内容:'按原方，留意反应。'}),[]);
+assert.deepEqual(words('姓名：黄芪\n来源医生：麦冬\n模型回答：肺痿\n现病史：其他文字',{},'干咳'),[]);
+assert.deepEqual(words('疾病分型：肺纤维化\n疾病（中医）：肺痿\n第一中医诊断：肺痿\n主要症状体征：反复干咳\n辨证：肺气虚证'),[
+  ['肺纤维化','病名'],['肺痿','病名'],['肺痿','病名'],['干咳','症状'],['肺气虚证','证型'],
+]);
+assert.deepEqual(words('方用合成清汤，予合成药 6 g。',{方剂名称:'合成清汤',具体药物:'合成药 6 g'}),[['合成清汤','方剂'],['合成药','药物']]);
+assert.deepEqual(words('主诉：干咳。',{主诉:'无干咳。'}),[],'A contradictory saved field is not confirmation');
+assert.deepEqual(words('干咳',{病名:'干咳',症状:'干咳'}),[],'Conflicting classes abstain');
+assert.deepEqual(words('主诉：干咳…\n药物：复方甘草片\n症状：气短',{症状:99}),[],'Clipped, embedded or malformed fields abstain');
+assert.deepEqual(words('主诉：气短；姓名：麦冬；辨证：肺气虚证；治法：补益肺气'),[['气短','症状'],['肺气虚证','证型'],['补益肺气','治法']]);
+for (const fields of [{症状:'合成词',药物:'合成词'},{药物:'合成词',症状:'合成词'}]) {
+  assert.deepEqual(words('合成词',fields),[],'Field order never decides an ambiguous class');
+}
+const quoted=(text,quote)=>decorateReferenceExcerpt(text,{}, {quote}).segments.filter(s=>s.quoted);
+assert.equal(quoted('否认胸痛。\n  胸痛。  ','胸痛。')[0].start,'否认胸痛。\n  '.length,'Prefer the unique complete line');
+assert.equal(quoted('胸痛。\n胸痛。','胸痛。').length,0,'Multiple complete lines are ambiguous');
+assert.equal(quoted('前文胸痛。后文胸痛。','胸痛。').length,0,'Multiple substrings are ambiguous');
+assert.equal(quoted('前文胸痛。后文','胸痛。')[0].text,'胸痛。','A unique exact substring is preserved');
 
 const failure=(details,status=400,code='VALIDATION_ERROR')=>new ApiError('提交的数据无效',code,details,'synthetic-request',status);
 assert.equal(datasetUploadErrorMessage(failure({file:['XLSX 文件结构无效或已损坏。']})),'文件：XLSX 文件结构无效或已损坏。');
@@ -128,9 +167,9 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   assert.ok(text(h.value).includes('保存的回答'));h.cleanup();
 
   // Reopen a saved extract: quote order can differ from source order. Never guess a missing source.
-  const saved=task(91,'succeeded','摘录乙\n无匹配出处\n摘录甲\n旧摘录无编号');
+  const saved=task(91,'succeeded','干咳\n无匹配出处\n摘录甲\n旧摘录无编号');
   Object.assign(saved.result,{answerMode:'verbatim',quoteReferences:['B','unknown','A'],citations:['A','B']});
-  saved.result.evidence.cases=[{id:11,refId:'A',title:'合成甲',visitStage:'初诊',originalExcerpt:'前文。摘录甲。后文。'},{id:22,refId:'B',title:'合成乙',visitStage:'二诊',originalExcerpt:'主诉：前文。摘录乙。后文。',clinicalFeatures:{'主诉':'前文。摘录乙。后文。'}},{id:33,title:'旧记录无编号'}];
+  saved.result.evidence.cases=[{id:11,refId:'A',title:'合成甲',visitStage:'初诊',originalExcerpt:'前文。摘录甲。后文。'},{id:22,refId:'B',title:'合成乙',visitStage:'二诊',originalExcerpt:'主诉：前文。干咳。后文。',clinicalFeatures:{'主诉':'前文。干咳。后文。'}},{id:33,title:'旧记录无编号'}];
   const submissions=called('create').length;
   h=assistant();h.render('ResearchAssistantPage');await flush(h);
   assert.equal(consent().props.disabled,true,'Cannot grant consent while the saved question is loading');
@@ -151,19 +190,21 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   assert.ok(focused&&scrolled,'Citing a case focuses and scrolls to the comparison pane');
   assert.ok(text(pane()).includes('诊次：二诊'));
   assert.equal(detail().props.record.refId,'B');
-  assert.equal(detail().props.highlightQuote,'摘录乙');
+  assert.equal(detail().props.highlightQuote,'干咳');
   const evidence=harness('src/components/CaseCorpusEvidence.tsx',{'../styles/case-library.css':{},'./caseEvidenceHighlights':{decorateReferenceExcerpt}});
   evidence.render('CaseCorpusEvidenceDetail',detail().props);
-  assert.equal(text(find(evidence,node=>node.type==='mark')),'摘录乙');
-  assert.ok(text(evidence.value).includes('前文。摘录乙。后文。'));
+  assert.equal(text(find(evidence,node=>node.type==='mark')),'干咳');
+  assert.ok(text(evidence.value).includes('前文。干咳。后文。'));
   const colorToggle=()=>find(h,node=>node.type==='input'&&node.props.name==='sourceColors');
   assert.equal(colorToggle().props.checked,false);
   colorToggle().props.onChange({target:{checked:true}});h.render();
   evidence.render('CaseCorpusEvidenceDetail',detail().props);
   const colouredQuote=find(evidence,node=>node.type==='mark');
-  assert.equal(text(colouredQuote),'摘录乙');
+  assert.equal(text(colouredQuote),'干咳');
   assert.match(colouredQuote.props.className,/assistant-review-mark assistant-entity-color/);
-  assert.ok(text(find(evidence,node=>node.type==='ul'&&node.props.className==='assistant-entity-legend')).includes('症状'));
+  assert.equal(colouredQuote.props.title,'症状');
+  assert.equal(text(find(evidence,node=>node.props?.className==='case-reference-text')),'主诉：前文。干咳。后文。');
+  assert.equal(text(find(evidence,node=>node.type==='ul'&&node.props.className==='assistant-entity-legend')),'症状');
   colorToggle().props.onChange({target:{checked:false}});h.render();
   evidence.render('CaseCorpusEvidenceDetail',detail().props);
   assert.equal(find(evidence,node=>node.type==='mark').props.className,'assistant-review-mark');
@@ -259,5 +300,5 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
     assert.ok(!rewrite().props.checked&&!consent().props.checked);
   }
   h.cleanup();
-  console.log('PASS: safe upload errors; confirmation cancel/accept/duplicate/unmount; assistant entry, restoration, side-by-side source selection, optional literal entity colours and exact quote highlighting, independent one-shot rewrite and model consent, rewrite fallback, duplicate submit, read-only retry, stale result and unmount isolation.');
+  console.log('PASS: safe upload errors; confirmation cancel/accept/duplicate/unmount; assistant entry, restoration, side-by-side source selection, six-class term colours, uncertainty filtering and exact quote highlighting, independent one-shot rewrite and model consent, rewrite fallback, duplicate submit, read-only retry, stale result and unmount isolation.');
 })().catch(error=>{console.error(error.stack);process.exitCode=1;});
