@@ -278,6 +278,8 @@
 }
 
 /* An answer with source material uses one page scroll, not the fixed search panes. */
+/* Keep keyboard focus clear of the fixed header and the narrow-screen navigation. */
+html:has(.assistant-research) { scroll-padding-block: 96px 100px; }
 .app-frame .workspace-split.assistant-research--compare {
   container: assistant-compare / inline-size;
   grid-template-columns: minmax(0, 1fr);
@@ -314,7 +316,7 @@
 .assistant-review-grid .section-help { margin: 0; font-size: 15px; line-height: 1.65; }
 .assistant-review-grid .section-title-sm { font-size: 17px; }
 .assistant-review-grid :is(.assistant-review-source-heading, .assistant-review-summary > h3:first-child) {
-  scroll-margin-block: 154px 114px;
+  scroll-margin-block: 58px 14px;
   font: 700 21px/1.5 var(--review-serif);
   padding-bottom: 10px;
   border-bottom: 1px solid var(--review-line);

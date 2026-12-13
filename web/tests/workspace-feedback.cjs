@@ -506,7 +506,13 @@ const flush=async(h,beforeEffects)=>{for(let i=0;i<10;i++)await Promise.resolve(
   button(h,'查看出处 · 合成医案2').props.onClick();h.render();
   assert.equal(detail().props.highlightQuote,'原文2。');h.cleanup();
   verified.result.verificationReason='separate_passages';
+  const repeatedRef=verified.result.quoteReferences[0];
+  Object.assign(verified.result,{answer:'第一段。\n第二段。',quoteReferences:[repeatedRef,repeatedRef]});
   await openCaseTask(verified);
+  for (const [index,line] of ['第一段。','第二段。'].entries()) {
+    button(h,'查看出处 · 合成医案2 · 引文 '+(index+1)).props.onClick();h.render();
+    assert.equal(detail().props.highlightQuote,line);
+  }
   assert.match(text(h.value),/同一诊次的条件分散/);
   assert.doesNotMatch(text(h.value),/仲景未选出引文/);h.cleanup();
   const declined=makeTask(120,9);

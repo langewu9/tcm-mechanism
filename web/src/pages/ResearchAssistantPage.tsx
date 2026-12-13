@@ -399,10 +399,17 @@ export function ResearchAssistantPage() {
 
   useEffect(() => {
     if (selection?.focus && referenceHeading.current) {
-      referenceHeading.current.focus({ preventScroll: true });
-      const mark = referenceHeading.current.parentElement?.querySelector("mark.assistant-review-mark");
-      if (mark) mark.scrollIntoView({ block: "center" });
-      else referenceHeading.current.scrollIntoView({ block: "start" });
+      const heading = referenceHeading.current;
+      heading.scrollIntoView({ block: "start" });
+      const mark = heading.parentElement?.querySelector<HTMLElement>("mark.assistant-review-mark");
+      // Keep the source title visible when the quote fits. For long excerpts focus the quote itself.
+      mark?.scrollIntoView({ block: "nearest" });
+      if (mark && heading.getBoundingClientRect().top < 96) {
+        mark.tabIndex = -1;
+        mark.focus({ preventScroll: true });
+      } else {
+        heading.focus({ preventScroll: true });
+      }
     }
   }, [selection]);
 
@@ -527,10 +534,11 @@ export function ResearchAssistantPage() {
                   {result.answerMode === "verbatim" ? result.answer.split("\n").map((line, index) => {
                     const ref = result.quoteReferences?.[index];
                     const record = ref ? snapshotCases.find(item => item.refId === ref) : undefined;
+                    const repeated = ref && result.quoteReferences?.some((key, i) => key === ref && i !== index);
                     return <div className="assistant-answer" key={index}>
                       <p>{line}</p>
                       {record && <button type="button" className="assistant-source" aria-controls={REVIEW_SOURCE_ID} onClick={() => chooseReference(record, { citation: true, quote: line })}>
-                        <Search size={14} />查看出处 · {record.title}
+                        <Search size={14} />查看出处 · {record.title}{repeated && ` · 引文 ${index + 1}`}
                       </button>}
                     </div>;
                   }) : <>
