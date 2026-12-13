@@ -12,7 +12,7 @@ from apps.core.models import AnalysisTask, MedicalCase, MedicalCaseCandidate
 from apps.core.services.case_analysis import (
     CaseModelUnavailable, _local_model_response, case_input_sha256, case_model_configuration,
 )
-from apps.core.services.research_assistant import _validated_model_text
+from apps.core.services.research_assistant import ResearchAssistantError, _validated_model_text
 from apps.core.tasks import run_case_analysis_task, run_research_assistant_task
 from apps.core.views.integrations import _test_model_connection
 
@@ -81,6 +81,47 @@ class LocalModelConnectorContractTests(SimpleTestCase):
         self.assertEqual(_local_model_response({"deidentifiedText": "合成病例"}), content)
         request = opener.return_value.open.call_args.args[0]
         self.assertEqual(request.full_url, "https://host.docker.internal:8000/v1/chat/completions")
+
+    @override_settings(CASE_MODEL_ASSISTANT_ONLY=True, ASSISTANT_MODEL_PROFILE="zhongjing")
+    @patch("urllib.request.build_opener")
+    def test_zhongjing_is_scoped_to_assistant_with_bounded_citation_ids(self, opener):
+        self.assertTrue(case_model_configuration(for_assistant=True)["configured"])
+        self.assertFalse(case_model_configuration()["configured"])
+        with self.assertRaises(CaseModelUnavailable):
+            _local_model_response({"deidentifiedText": "个人医案不参与"})
+        with self.assertRaises(ResearchAssistantError):
+            _validated_model_text("空证据", {})
+        opener.assert_not_called()
+        evidence = {"cases": [
+            {"refId": "case:4", "title": "一诊", "originalExcerpt": "干咳。", "caseId": "PRIVATE_IDENTIFIER"},
+            {"refId": "case:5", "clinicalFeatures": {"主诉": "气短"}, "sourceDoctor": "PRIVATE_METADATA"},
+        ]}
+        opener.return_value.open.return_value = io.BytesIO(json.dumps({
+            "choices": [{"message": {"content": "干咳。"}, "finish_reason": "stop"}],
+        }).encode())
+        reply, _ = _validated_model_text("原文记录什么？", evidence)
+        self.assertEqual(reply["citations"], ["case:4"])
+        payload = json.loads(opener.return_value.open.call_args.args[0].data)
+        self.assertNotIn("PRIVATE_", str(payload))
+        self.assertIn("气短", payload["messages"][1]["content"])
+        self.assertIn("干咳。", payload["grammar"])
+        self.assertEqual(reply["quoteReferences"], ["case:4"])
+        self.assertEqual(reply["answer"], "干咳。")
+        self.assertEqual(evidence["cases"][0]["caseId"], "PRIVATE_IDENTIFIER")
+
+    def test_zhongjing_rejects_unverifiable_text_and_preserves_evidence_source(self):
+        from apps.core.services.zhongjing import checked_quotes, evidence_options
+        evidence = {"cases": [{"refId": "a", "originalExcerpt": "干咳，气短。"},
+                              {"refId": "b", "originalExcerpt": "二诊：干咳好转。"}]}
+        options = evidence_options("何时干咳好转？", evidence)
+        self.assertEqual(options, {"二诊：干咳好转。": "b"})
+        self.assertEqual(checked_quotes("未提及", options)["citations"], [])
+        with self.assertRaisesRegex(CaseModelUnavailable, "引用"):
+            checked_quotes("一诊：干咳好转。", options)
+        with self.assertRaises(CaseModelUnavailable):
+            checked_quotes("二诊：干咳好转。\n没有根据的内容", options)
+        self.assertFalse(evidence_options("是否有“胸闷”？", evidence))
+        self.assertEqual(evidence_options("“干咳”和“气短”", evidence), {"干咳，气短。": "a"})
 
     def test_completed_and_legacy_envelopes_remain_supported(self):
         for finish_reason in ("stop", None):

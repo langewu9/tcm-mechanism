@@ -17,6 +17,7 @@ from .case_analysis import (
     MAX_MODEL_RESPONSE_BYTES,
     _NoRedirect,
     _model_json_object,
+    _model_message,
     configured_case_model_endpoint,
 )
 
@@ -24,7 +25,7 @@ from .case_analysis import (
 logger = logging.getLogger(__name__)
 MAX_ASSISTANT_ENTITIES = 8
 MAX_ASSISTANT_RELATIONS = 80
-ASSISTANT_ALGORITHM_VERSION = "research-assistant-0.4"
+ASSISTANT_ALGORITHM_VERSION = "research-assistant-0.5"
 
 
 class ResearchAssistantError(ValueError):
@@ -134,6 +135,9 @@ def _bounded_model_evidence(question: str, evidence: dict) -> tuple[dict, bool]:
     }
     user_budget = max(2000, settings.CASE_ANALYSIS_MAX_INPUT_CHARS - 512)
 
+    if settings.ASSISTANT_MODEL_PROFILE == "zhongjing":
+        user_budget = min(user_budget, 8200)
+
     def fits():
         return len(json.dumps({"question": question, "evidence": bounded}, ensure_ascii=False)) <= user_budget
 
@@ -146,6 +150,9 @@ def _bounded_model_evidence(question: str, evidence: dict) -> tuple[dict, bool]:
 
     for record in evidence.get("cases", []):
         clipped = {**record, "originalExcerpt": str(record.get("originalExcerpt", ""))[:850]}
+        if settings.ASSISTANT_MODEL_PROFILE == "zhongjing":
+            keys = ("refId", "title", "originalExcerpt" if clipped["originalExcerpt"] else "clinicalFeatures")
+            clipped = {key: clipped[key] for key in keys if key in clipped}
         bounded["cases"].append(clipped)
         if not fits():
             bounded["cases"].pop()
@@ -162,7 +169,7 @@ def _bounded_model_evidence(question: str, evidence: dict) -> tuple[dict, bool]:
 
 
 def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str, str]]:
-    endpoint = configured_case_model_endpoint()
+    endpoint = configured_case_model_endpoint(for_assistant=True)
     if endpoint is None:
         raise CaseModelUnavailable("平台尚未完整配置本机/内网模型地址、名称和版本。非环回连接须使用 HTTPS。")
     base_url, model_name, model_version = endpoint
@@ -176,14 +183,23 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
         "uncertainties（中文字符串数组）。引用必须来自本次提供的实体、关系或医案记录。"
     )
     model_evidence, evidence_truncated = _bounded_model_evidence(question, evidence)
-    user_content = json.dumps({"question": question, "evidence": model_evidence}, ensure_ascii=False)
+    small_model = settings.ASSISTANT_MODEL_PROFILE == "zhongjing"
+    if small_model:
+        from .zhongjing import evidence_options, format_request
+        choices = evidence_options(question, model_evidence)
+        if not choices:
+            raise ResearchAssistantError("没有可供模型引用的本地证据，请更换检索词或选择参考医案。")
+        system_prompt, user_content, output_format = format_request(question, choices)
+    else:
+        user_content = json.dumps({"question": question, "evidence": model_evidence}, ensure_ascii=False)
+        output_format = {"response_format": {"type": "json_object"}}
     if len(user_content) > settings.CASE_ANALYSIS_MAX_INPUT_CHARS:
         raise ResearchAssistantError("问题与关联证据超过模型输入上限，请减少选择的知识实体。")
     payload = {
         "model": model_name,
         "temperature": 0,
-        "max_tokens": 1200,
-        "response_format": {"type": "json_object"},
+        "max_tokens": 640 if small_model else 1200,
+        **output_format,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_content},
@@ -206,7 +222,11 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
         if len(raw) > MAX_MODEL_RESPONSE_BYTES:
             raise CaseModelUnavailable("本地模型响应超过安全大小限制。")
         response_data = json.loads(raw.decode("utf-8"))
-        model_result = _model_json_object(response_data)
+        if small_model:
+            from .zhongjing import checked_quotes
+            model_result = checked_quotes(_model_message(response_data), choices)
+        else:
+            model_result = _model_json_object(response_data)
     except CaseModelUnavailable:
         raise
     except urllib.error.HTTPError as exc:
@@ -236,7 +256,7 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
     ))
     answer = answer.strip()[:8000]
     uncertainties = [item.strip()[:500] for item in uncertainties if isinstance(item, str) and item.strip()][:8]
-    if answer and not valid_citations:
+    if not small_model and answer and not valid_citations:
         uncertainties.append("模型没有给出可核验的本地记录引用，请勿把回答当作已证实结论。")
     if evidence_truncated:
         uncertainties.append("为符合单次模型输入上限，本次仅发送了部分已检索证据；完整命中记录仍列在下方。")
@@ -245,6 +265,7 @@ def _validated_model_text(question: str, evidence: dict) -> tuple[dict, dict[str
         "citations": valid_citations,
         "uncertainties": uncertainties,
         "modelEvidenceTruncated": evidence_truncated,
+        **({"answerMode": "verbatim", "quoteReferences": model_result.get("quoteReferences", [])} if small_model else {}),
     }, {"name": model_name, "version": model_version}
 
 

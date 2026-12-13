@@ -593,7 +593,7 @@ class ResearchAssistantView(APIView):
         )
         if data["useModel"]:
             from ..services.case_analysis import case_model_configuration
-            if not case_model_configuration()["configured"]:
+            if not case_model_configuration(for_assistant=True)["configured"]:
                 raise ValidationError({"model": "本机/内网模型尚未配置，取消模型选项后仍可检索参考医案。"})
 
         try:

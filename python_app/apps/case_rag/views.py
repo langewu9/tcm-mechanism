@@ -42,7 +42,7 @@ class CaseCorpusSummaryView(APIView):
     @extend_schema(operation_id="case_corpus_summary", responses=OpenApiTypes.OBJECT)
     def get(self, request):
         from apps.core.services.case_analysis import case_model_configuration
-        return Response({**corpus_summary(), "modelConfiguration": case_model_configuration()})
+        return Response({**corpus_summary(), "modelConfiguration": case_model_configuration(for_assistant=True)})
 
 
 class CaseCorpusDetailView(APIView):

@@ -100,7 +100,9 @@ def _is_allowed_model_host(hostname: str, *, https: bool) -> bool:
     return address in ipaddress.ip_network("fc00::/7")
 
 
-def configured_case_model_endpoint() -> tuple[str, str, str] | None:
+def configured_case_model_endpoint(*, for_assistant: bool = False) -> tuple[str, str, str] | None:
+    if settings.CASE_MODEL_ASSISTANT_ONLY and not for_assistant:
+        return None
     base_url = str(settings.CASE_MODEL_BASE_URL or "").strip().rstrip("/")
     model_name = str(settings.CASE_MODEL_NAME or "").strip()
     model_version = str(settings.CASE_MODEL_VERSION or "").strip()
@@ -125,8 +127,8 @@ def configured_case_model_endpoint() -> tuple[str, str, str] | None:
     return parsed.geturl(), model_name, model_version
 
 
-def case_model_configuration() -> dict[str, str | bool | None]:
-    endpoint = configured_case_model_endpoint()
+def case_model_configuration(*, for_assistant: bool = False) -> dict[str, str | bool | None]:
+    endpoint = configured_case_model_endpoint(for_assistant=for_assistant)
     if endpoint is None:
         return {"configured": False, "name": None, "version": None}
     _, model_name, model_version = endpoint
@@ -138,8 +140,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _model_json_object(response_payload) -> dict:
-    """Validate a completed OpenAI-compatible JSON answer without storing raw output.
+def _model_message(response_payload) -> str:
+    """Validate a completed OpenAI-compatible answer without storing raw output.
 
     Older local adapters may omit finish_reason/refusal. Explicit truncation,
     refusal, or tool-only responses must never become successful analyses.
@@ -155,6 +157,16 @@ def _model_json_object(response_payload) -> dict:
         if not isinstance(content, str) or len(content.encode("utf-8")) > MAX_MODEL_RESPONSE_BYTES:
             raise ValueError("invalid model content")
 
+        return content
+    except CaseModelUnavailable:
+        raise
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        raise CaseModelUnavailable("本地模型没有返回完整文本，请检查模型状态后重试。") from None
+
+
+def _model_json_object(response_payload) -> dict:
+    content = _model_message(response_payload)
+    try:
         def reject_constant(value):
             raise ValueError("non-finite model JSON number")
 
