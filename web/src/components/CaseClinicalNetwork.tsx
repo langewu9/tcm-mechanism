@@ -265,11 +265,12 @@ export function CaseClinicalNetwork({
     const record = properties["来源记录编号"];
     const source = [file, sheet, sheet && row !== undefined ? `第 ${row} 行` : "",
       record ? `来源编号 ${record}` : ""].filter(Boolean).join(" · ");
-    if (!source) return null;
+    const reference = graph.source?.key === "reference";
+    if (!source && !reference) return null;
     return <span className="case-clinical-origin">
-      <span>{source}</span>
-      {typeof record === "string" && properties["参考医案ID"] &&
-        <Link to={`/cases?record=${encodeURIComponent(record)}`} target="_blank" rel="noreferrer">打开参考医案</Link>}
+      {source && <span>{source}</span>}
+      {reference && <Link to={`/cases?graphTask=${taskId}&visit=${encodeURIComponent(id)}`}
+        target="_blank" rel="noreferrer">打开参考医案</Link>}
     </span>;
   };
   const prescriptionVisit = (id: string) => visitByPrescription.get(id) ?? id.replace(/^prescription:/, "visit:");

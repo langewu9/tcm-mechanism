@@ -62,6 +62,7 @@ export type CaseGraphEdge = {
 export type ClinicalGraphEdge = CaseGraphEdge & { visitId: string; explicit: boolean };
 export type CaseKnowledgeGraph = {
   taskId?: number;
+  source?: CaseVisualizationMetadata["source"];
   schemaVersion: string;
   mappingVersion?: string;
   scope: string;

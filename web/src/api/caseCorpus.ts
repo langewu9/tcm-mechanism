@@ -19,3 +19,6 @@ export const getCaseCorpusSummary = () => apiRequest<CaseCorpusSummary>("/api/v1
 export const getCaseCorpus = (q = "", category: CaseCategory = "", page = 1) =>
   apiRequest<CaseCorpusPage>(`/api/v1/research/case-corpus/?${new URLSearchParams({ q, category, page: String(page) })}`);
 export const getReferenceCase = (id: number) => apiRequest<ReferenceCase>(`/api/v1/research/case-corpus/${id}/`);
+export type GraphReferenceCase = ReferenceCase & { isActiveRelease: boolean };
+export const getGraphReferenceCase = (taskId: number, visitId: string) =>
+  apiRequest<GraphReferenceCase>(`/api/v1/research/case-visualizations/${taskId}/graph/reference/${encodeURIComponent(visitId)}/`);

@@ -466,6 +466,37 @@ def legacy_reference_visit_origins(source, nodes):
         return {}
 
 
+def graph_reference_document(source, visit):
+    """Resolve a saved visit in its original corpus, including inactive releases."""
+    if not isinstance(source, dict) or source.get("key") != "reference":
+        return None
+    if not source.get("version") or not source.get("checksumSha256"):
+        return None
+    origin = visit.get("properties") or {}
+    if not origin.get("来源记录编号"):
+        # Early snapshots only have a sheet and row. Reuse the graph page's
+        # verified recovery, never a keyword search in today's active release.
+        origin = legacy_reference_visit_origins(source, [visit]).get(visit["id"], {})
+    record_id = origin.get("来源记录编号")
+    if not isinstance(record_id, str) or not record_id:
+        return None
+
+    documents = CaseCorpusDocument.objects.using("case_rag").select_related("release").filter(
+        release__corpus_slug=CORPUS_SLUG,
+        release__version=source["version"],
+        release__checksum_sha256=source["checksumSha256"],
+        source_record_id=record_id,
+    )
+    if source.get("category"):
+        documents = documents.filter(category=source["category"])
+    if origin.get("来源表"):
+        documents = documents.filter(source_sheet=origin["来源表"])
+    document = documents.first()
+    if document and origin.get("参考医案ID") is not None and str(document.pk) != str(origin["参考医案ID"]):
+        return None
+    return document
+
+
 def case_mapping_fields(structured_data, source_record_id=""):
     """Extract the mapping inputs exactly as the graph and corpus audit receive them."""
     data = structured_data if isinstance(structured_data, dict) else {}

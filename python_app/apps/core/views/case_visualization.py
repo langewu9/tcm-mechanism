@@ -15,6 +15,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.case_rag.models import CaseCorpusDocument
+from apps.case_rag.services import serialize_document
 from apps.core.models import AnalysisTask, MedicalCase, SensitiveAccessEvent
 from apps.core.serializers import AnalysisTaskSerializer
 from apps.core.services.access_audit import MAX_ACCESS_REFERENCES, mark_sensitive_access
@@ -22,6 +23,7 @@ from apps.core.services.case_visualization import (
     FIELD_CONFIG,
     CaseVisualizationUnavailable,
     build_case_visualization,
+    graph_reference_document,
     legacy_reference_visit_origins,
     source_metadata,
 )
@@ -255,6 +257,33 @@ class CaseVisualizationView(APIView):
                 return sensitive_access_unavailable_response(request)
             data = AnalysisTaskSerializer(saved).data
         return Response(data, status=status.HTTP_201_CREATED)
+
+
+class CaseVisualizationReferenceView(APIView):
+    """Resolve only a visit from a graph the requesting user may read."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [*APIView.throttle_classes, ScopedRateThrottle]
+    throttle_scope = "case_graph_page"
+
+    @extend_schema(operation_id="case_visualization_graph_reference", responses=OpenApiTypes.OBJECT)
+    def get(self, request, task_id, visit_id):
+        task, graph = _owned_relation_graph(request.user, task_id, collections=("nodes",))
+        visit = next((node for node in graph["nodes"] if isinstance(node, dict)
+                      and node.get("type") == "visit" and node.get("id") == visit_id), None)
+        if not visit:
+            raise NotFound("该诊次不在所选图谱中。")
+        document = graph_reference_document(graph.get("source"), visit)
+        if document is None:
+            raise NotFound("无法核验图谱生成时的医案版本或原始记录，未加载其他版本。")
+        mark_sensitive_access(
+            request, operation="case_visualization.graph_reference",
+            action=SensitiveAccessEvent.Action.VIEW, resources=[task],
+        )
+        return Response({
+            **serialize_document(document, detail=True),
+            "isActiveRelease": document.release.is_active,
+        })
 
 
 class CaseVisualizationGraphPageView(APIView):

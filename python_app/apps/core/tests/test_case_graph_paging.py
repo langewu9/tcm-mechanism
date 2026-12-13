@@ -223,6 +223,100 @@ class CaseGraphPagingTests(APITestCase):
         page = self.page(collection="nodes", entity_type="visit")
         self.assertNotIn("来源记录编号", page.data["results"][0]["properties"])
 
+        # A legacy row whose evidence no longer matches must not open a guessed document.
+        self.assertEqual(self.graph_reference().status_code, 404)
+
+    def graph_reference(self, visit_id="visit:00001"):
+        return self.client.get(reverse("case-visualization-graph-reference", args=[self.task.pk, visit_id]))
+
+    def save_reference_graph(self, *, legacy=False):
+        for active, version, text in [(False, "saved", "存档原文"), (True, "current", "同号新版原文")]:
+            release = RagCorpusRelease.objects.using("case_rag").create(
+                name="示例库", version=version, checksum_sha256=("a" if active else "b") * 64,
+                workbook_name="示例.xlsx", record_count=1, is_active=active,
+            )
+            doc = CaseCorpusDocument.objects.using("case_rag").create(
+                release=release, source_record_id="test:0008", source_sheet="医案", category="fibrosis_test",
+                title="合成医案", original_text=text, content_sha256="c" * 64, structured_data={},
+            )
+            if not active:
+                saved = doc
+
+        self.graph["source"] = {"key": "reference", "version": saved.release.version,
+                                "checksumSha256": saved.release.checksum_sha256, "category": "fibrosis_test"}
+        visit = self.graph["nodes"][1]
+        visit["evidence"] = [{"sheet": "医案", "row": 8, "field": "诊次"}]
+        if not legacy:
+            visit["properties"] = {"来源记录编号": saved.source_record_id, "来源表": saved.source_sheet,
+                                   "参考医案ID": saved.pk}
+        self.task.result = self.graph
+        self.task.save(update_fields=["result"])
+        return saved
+
+    def test_reference_opens_stored_version_even_if_active_record_has_same_number(self):
+        saved = self.save_reference_graph()
+        response = self.graph_reference()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["id"], saved.pk)
+        self.assertEqual(response.data["sourceVersion"], "saved")
+        self.assertEqual(response.data["originalText"], "存档原文")
+        self.assertFalse(response.data["isActiveRelease"])
+        event = SensitiveAccessEvent.objects.get(request_id=response["X-Request-ID"])
+        self.assertEqual(event.operation, "case_visualization.graph_reference")
+        self.assertEqual(event.resources, [{"type": "task", "id": self.task.pk, "ownerId": self.owner.pk}])
+
+    def test_current_reference_still_opens_by_exact_id(self):
+        self.save_reference_graph()
+        current = CaseCorpusDocument.objects.using("case_rag").select_related("release").get(release__is_active=True)
+        self.graph["source"].update(version=current.release.version, checksumSha256=current.release.checksum_sha256)
+        self.graph["nodes"][1]["properties"]["参考医案ID"] = current.pk
+        self.task.save(update_fields=["result"])
+        response = self.graph_reference()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["originalText"], "同号新版原文")
+        self.assertTrue(response.data["isActiveRelease"])
+
+    def test_legacy_reference_uses_verified_sheet_and_row_even_if_number_was_removed(self):
+        saved = self.save_reference_graph(legacy=True)
+        CaseCorpusDocument.objects.using("case_rag").filter(release__is_active=True).update(source_record_id="new:0009")
+        self.assertEqual(self.graph_reference().data["id"], saved.pk)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.result["nodes"][1]["properties"], {})
+
+    def test_reference_never_falls_back_when_provenance_does_not_match(self):
+        self.save_reference_graph()
+        for target, key, value in [
+            (self.graph["source"], "version", "missing"),
+            (self.graph["source"], "checksumSha256", "f" * 64),
+            (self.graph["source"], "key", "mine"),
+            (self.graph["nodes"][1]["properties"], "来源记录编号", "0008"),
+            (self.graph["nodes"][1]["properties"], "参考医案ID", -1),
+        ]:
+            with self.subTest(field=key):
+                original = target[key]
+                target[key] = value
+                self.task.save(update_fields=["result"])
+                self.assertEqual(self.graph_reference().status_code, 404)
+                target[key] = original
+        self.assertFalse(SensitiveAccessEvent.objects.exists())
+
+    def test_reference_requires_owned_graph_and_matching_visit(self):
+        self.save_reference_graph()
+        self.assertEqual(self.graph_reference("case:0001").status_code, 404)
+        self.assertEqual(self.graph_reference("visit:00002").status_code, 404)
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.graph_reference().status_code, 404)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.graph_reference().status_code, 401)
+        self.assertFalse(SensitiveAccessEvent.objects.exists())
+
+    @patch("config.access_audit.SensitiveAccessEvent.objects.create", side_effect=DatabaseError("synthetic error"))
+    def test_reference_is_withheld_on_audit_failure(self, _failure):
+        self.save_reference_graph()
+        response = self.graph_reference()
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"]["code"], "ACCESS_AUDIT_UNAVAILABLE")
+
     def test_all_graph_page_branches_and_the_export_are_audited(self):
         responses = [
             (self.page(collection="nodes"), "case_visualization.graph_page", "view"),

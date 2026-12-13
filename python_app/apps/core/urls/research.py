@@ -5,6 +5,7 @@ from ..views import AnalysisTaskViewSet, MedicalCaseViewSet, ResearchAssistantVi
 from ..views.case_visualization import (
     CaseVisualizationExportView,
     CaseVisualizationGraphPageView,
+    CaseVisualizationReferenceView,
     CaseVisualizationView,
 )
 from ..views.research import VisualizationArtifactDownloadView
@@ -22,6 +23,8 @@ urlpatterns = [
     path("text-analysis/", TextAnalysisView.as_view(), name="text-analysis"),
     path("case-visualizations/", CaseVisualizationView.as_view(), name="case-visualizations"),
     path("case-visualizations/<int:task_id>/graph/", CaseVisualizationGraphPageView.as_view(), name="case-visualization-graph"),
+    path("case-visualizations/<int:task_id>/graph/reference/<str:visit_id>/",
+         CaseVisualizationReferenceView.as_view(), name="case-visualization-graph-reference"),
     path("case-visualizations/<int:task_id>/graph/export/", CaseVisualizationExportView.as_view(), name="case-visualization-export"),
     path("", include(router.urls)),
     path(

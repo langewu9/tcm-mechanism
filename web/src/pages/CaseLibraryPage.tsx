@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { BookOpen, Search } from "lucide-react";
 import { SubviewTabs } from "../components/SubviewTabs";
 import { ApiError } from "../api/client";
-import { getCaseCorpus, getReferenceCase, type CaseCategory, type CaseCorpusPage, type ReferenceCase } from "../api/caseCorpus";
+import { getCaseCorpus, getGraphReferenceCase, getReferenceCase, type CaseCategory, type CaseCorpusPage, type GraphReferenceCase, type ReferenceCase } from "../api/caseCorpus";
 import { CasesPage } from "./CasesPage";
 import "../styles/case-library.css";
 
@@ -12,6 +12,11 @@ const message = (error: unknown) => error instanceof ApiError ? error.message : 
 export function CaseLibraryPage() {
   const [view, setView] = useState("reference");
   const [searchParams] = useSearchParams();
+  const graphTask = searchParams.get("graphTask");
+  const visit = searchParams.get("visit");
+  if (graphTask !== null || visit !== null) {
+    return <GraphReference key={searchParams.toString()} taskId={Number(graphTask)} visitId={visit ?? ""} />;
+  }
   const record = (searchParams.get("record") ?? "").slice(0, 160);
   return <section className="case-library-page"><div className="page-heading"><div className="page-heading-copy"><h1 className="page-title">医案库</h1></div><Link to="/assistant" className="btn btn-secondary">医案检索与问答</Link></div>
     <SubviewTabs value={view} onChange={setView} label="医案工作区" keepMounted={false} views={[
@@ -76,15 +81,66 @@ function ReferenceCaseLibrary({ initialQuery }: { initialQuery: string }) {
         </>}
       </section>
       <section ref={detailPane} className="panel case-library-detail" aria-label="参考医案详情" aria-busy={detailLoading}>
-        {detailLoading ? <div className="workspace-loading" role="status">正在读取详情…</div> : detailError ? <div className="empty-state" role="alert"><p>{detailError}</p><button className="btn btn-secondary" onClick={() => setDetailRetry(value => value + 1)}>重试</button></div> : detail ? <>
-          <div className="panel-header"><div><h2 className="section-title-sm">{detail.title}</h2><p className="section-help">{detail.categoryLabel} · {detail.recordStatus}</p></div></div>
-          <div className="case-library-detail-body"><Link className="btn btn-primary" to="/assistant" state={{ draftQuestion: `请整理这份${detail.categoryLabel}参考医案的症状、证型与方药记录，并注明原文依据和不确定性。`, referenceCases: [{ id: detail.id, title: detail.title }] }}>用于科研助手</Link>
-            <dl className="case-reference-fields">{Object.entries(detail.clinicalFeatures).map(([field, value]) => <div key={field} className={value.length > 100 ? "case-reference-wide" : undefined}><dt>{field}</dt><dd>{value}</dd></div>)}</dl>
-            <details className="case-reference-original"><summary>原始医案文本</summary><p className="case-reference-text">{detail.originalText || "该工作表未提供原始正文，以上为原表结构化字段。"}</p></details>
-            <details className="case-reference-original"><summary>出处与来源版本</summary><dl className="case-reference-fields"><div><dt>出处</dt><dd>{detail.source || "原表未提供出处"}</dd></div><div><dt>来源医生</dt><dd>{detail.sourceDoctor || "未登记"}</dd></div><div><dt>文献标识 / 链接</dt><dd>{detail.sourceLink || "未登记"}</dd></div><div><dt>工作簿</dt><dd>{detail.workbookName}</dd></div><div><dt>工作表 / 编号</dt><dd>{detail.sourceSheet} / {detail.caseId}</dd></div><div><dt>版本</dt><dd>{detail.sourceVersion}</dd></div><div><dt>记录校验值</dt><dd><code>{detail.contentSha256}</code></dd></div></dl></details>
-          </div>
-        </> : <div className="empty-state"><BookOpen size={26} /><strong>选择一份医案查看详情</strong></div>}
+        {detailLoading ? <div className="workspace-loading" role="status">正在读取详情…</div> : detailError ? <div className="empty-state" role="alert"><p>{detailError}</p><button className="btn btn-secondary" onClick={() => setDetailRetry(value => value + 1)}>重试</button></div> : detail ? <ReferenceCaseContent detail={detail} /> : <div className="empty-state"><BookOpen size={26} /><strong>选择一份医案查看详情</strong></div>}
       </section>
     </div>
   </div>;
+}
+
+function GraphReference({ taskId, visitId }: { taskId: number; visitId: string }) {
+  const [detail, setDetail] = useState<GraphReferenceCase | null>(null);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const valid = Number.isSafeInteger(taskId) && taskId > 0 && /^visit:\d+$/.test(visitId);
+
+  useEffect(() => {
+    if (!valid) return;
+    let active = true;
+    setError("");
+    getGraphReferenceCase(taskId, visitId)
+      .then(result => { if (active) setDetail(result); })
+      .catch(cause => {
+        if (!active) return;
+        setError(cause instanceof ApiError && cause.status === 404
+          ? "无法核验这份图谱的来源版本、诊次或访问权限。未加载其他版本的医案。"
+          : message(cause));
+      });
+    return () => { active = false; };
+  }, [taskId, visitId, valid, retry]);
+
+  return <section className="space-y-4">
+    <div className="page-heading">
+      <div className="page-heading-copy">
+        <h1 className="page-title">图谱来源医案</h1>
+        {valid && <p className="section-help break-all">图谱任务 #{taskId}
+          {detail && ` · ${detail.isActiveRelease ? "当前版本" : "历史版本"} · ${detail.sourceVersion} · ${detail.caseId}`}
+        </p>}
+      </div>
+      <Link className="btn btn-secondary" to="/cases">打开当前医案库</Link>
+    </div>
+    <section className="panel case-library-detail" aria-label="图谱诊次原文">
+      {!valid ? <p className="empty-state" role="alert">图谱来源链接不完整，无法核验诊次。</p>
+        : error ? <div className="empty-state" role="alert"><p>{error}</p>
+          <button className="btn btn-secondary" type="button" onClick={() => setRetry(value => value + 1)}>重试</button>
+        </div>
+        : detail ? <ReferenceCaseContent detail={detail} showSource allowAssistant={detail.isActiveRelease} />
+        : <p className="workspace-loading" role="status">正在核验图谱来源版本和诊次…</p>}
+    </section>
+  </section>;
+}
+
+function ReferenceCaseContent({ detail, showSource = false, allowAssistant = true }: {
+  detail: ReferenceCase;
+  showSource?: boolean;
+  allowAssistant?: boolean;
+}) {
+  return <>
+    <div className="panel-header"><div><h2 className="section-title-sm">{detail.title}</h2><p className="section-help">{detail.categoryLabel} · {detail.recordStatus}</p></div></div>
+    <div className="case-library-detail-body">
+      {allowAssistant && <Link className="btn btn-primary" to="/assistant" state={{ draftQuestion: `请整理这份${detail.categoryLabel}参考医案的症状、证型与方药记录，并注明原文依据和不确定性。`, referenceCases: [{ id: detail.id, title: detail.title }] }}>用于科研助手</Link>}
+      <dl className="case-reference-fields">{Object.entries(detail.clinicalFeatures).map(([field, value]) => <div key={field} className={value.length > 100 ? "case-reference-wide" : undefined}><dt>{field}</dt><dd>{value}</dd></div>)}</dl>
+      <details className="case-reference-original" open={showSource || undefined}><summary>原始医案文本</summary><p className="case-reference-text">{detail.originalText || "该工作表未提供原始正文，以上为原表结构化字段。"}</p></details>
+      <details className="case-reference-original" open={showSource || undefined}><summary>出处与来源版本</summary><dl className="case-reference-fields"><div><dt>出处</dt><dd>{detail.source || "原表未提供出处"}</dd></div><div><dt>来源医生</dt><dd>{detail.sourceDoctor || "未登记"}</dd></div><div><dt>文献标识 / 链接</dt><dd>{detail.sourceLink || "未登记"}</dd></div><div><dt>工作簿</dt><dd>{detail.workbookName}</dd></div><div><dt>工作表 / 编号</dt><dd>{detail.sourceSheet} / {detail.caseId}</dd></div><div><dt>版本</dt><dd>{detail.sourceVersion}</dd></div><div><dt>记录校验值</dt><dd><code>{detail.contentSha256}</code></dd></div></dl></details>
+    </div>
+  </>;
 }
