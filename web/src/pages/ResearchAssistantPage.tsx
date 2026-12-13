@@ -58,6 +58,7 @@ type AssistantResult = {
       truncated: boolean;
       queryRewrite?: { status: keyof typeof rewriteLabels; terms?: string[] };
       vectorRetrieval?: { status: keyof typeof vectorLabels; addedCount?: number; partial?: boolean };
+      conditionRetrieval?: { version: number; category?: string };
     };
     truncated: boolean;
   };
@@ -489,6 +490,12 @@ export function ResearchAssistantPage() {
                     && vector.addedCount >= 0 && "向量补检新增 " + vector.addedCount + " 条候选。"}
                 </p>
                   : caseCorpus?.available && corpus?.vectorRetrievalAvailable !== undefined && <p className="section-help">本次未使用向量补检。</p>}
+                {caseCorpus?.conditionRetrieval?.version === 1 && <p className="section-help">
+                  已保留问题原句，优先显示有原文线索的候选。{caseCorpus.categories?.find(item =>
+                    item.key === caseCorpus.conditionRetrieval?.category)?.label
+                      ? "本次病系：" + caseCorpus.categories.find(item => item.key === caseCorpus.conditionRetrieval?.category)?.label + "。"
+                      : ""}请核对原案，不代表逐项已确认。
+                </p>}
                 {rewrite && <p className="section-help">
                   {result.evidence?.caseCorpus?.available === false ? "医案库不可用，未转换问题。" : rewriteLabels[rewrite.status]}
                   {rewrite.terms?.length ? ` 检索词：${rewrite.terms.join("、")}` : ""}

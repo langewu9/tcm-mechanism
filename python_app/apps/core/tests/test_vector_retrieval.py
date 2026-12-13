@@ -20,7 +20,7 @@ def reply(payload, status=200):
     return response
 
 
-@override_settings(CASE_VECTOR_BASE_URL="http://127.0.0.1:8097")
+@override_settings(CASE_VECTOR_BASE_URL="http://127.0.0.1:8097", CASE_ORAL_CONDITIONS_ENABLED=False)
 class VectorRetrievalTests(APITestCase):
     databases = {"default", "case_rag"}
     question = "走几步就喘得厉害"

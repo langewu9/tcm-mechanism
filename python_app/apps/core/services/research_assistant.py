@@ -128,7 +128,7 @@ def _bounded_model_evidence(question: str, evidence: dict) -> tuple[dict, bool]:
         "cases": [],
         "caseCorpus": {
             key: value for key, value in (evidence.get("caseCorpus") or {}).items()
-            if key not in {"checksumSha256", "vectorCandidateIds"}
+            if key not in {"checksumSha256", "vectorCandidateIds", "conditionRetrieval"}
         },
         "truncated": bool(evidence.get("truncated")),
         "algorithmVersion": evidence.get("algorithmVersion"),

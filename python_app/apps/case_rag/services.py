@@ -1,14 +1,18 @@
 """Read-only retrieval of versioned reference cases from the sidecar database."""
 from __future__ import annotations
 
+import heapq
 import re
+from django.conf import settings
 from django.db import OperationalError, ProgrammingError
 from django.db.models import Case, Count, IntegerField, Q, Value, When
-from . import vector_search, visit_matching
+from . import oral_search, vector_search, visit_matching
 from .models import CaseCorpusDocument, RagCorpusRelease
 
 CORPUS_SLUG = "curated-tcm-cases"
 ASSISTANT_PAGE_SIZE = 4
+CONDITION_LIMIT = 20
+CONDITION_SCAN_LIMIT = 6000
 ASSISTANT_PAGE_UNAVAILABLE = "医案库版本已改变、暂不可用或任务缺少版本信息，请重新检索。"
 CATEGORIES = dict(CaseCorpusDocument.Category.choices)
 # This topic has its own release category. Check its full name before inferring
@@ -278,6 +282,53 @@ def _fusion_pool(query, extra, vector_ids, selected):
     return _merge_retrieval_order(*rankings)
 
 
+def _condition_candidates(release, query, condition, selected):
+    """Promote original-source matches; original keyword candidates remain browseable."""
+    rows = CaseCorpusDocument.objects.using("case_rag").filter(release=release)
+    if condition["category"]:
+        rows = rows.filter(category=condition["category"])
+    if rows.count() > CONDITION_SCAN_LIMIT:
+        return []
+    first = list(query.exclude(pk__in=selected).values_list("pk", flat=True)[:CONDITION_LIMIT])
+    positions = {pk: i for i, pk in enumerate(first)}
+    scored = []
+    for pk, original, fields in rows.exclude(pk__in=selected).values_list(
+        "pk", "original_text", "structured_data",
+    ).iterator(chunk_size=100):
+        level = oral_search.evidence_level(condition, original, fields)
+        if level >= 3:
+            scored.append((-level, positions.get(pk, CONDITION_LIMIT), pk))
+    return [pk for _, _, pk in heapq.nsmallest(CONDITION_LIMIT, scored)]
+
+
+def _condition_snapshot_scope(corpus, release, category):
+    """Read frozen IDs, not a re-run of mutable parsing on historical results."""
+    saved = corpus.get("conditionRetrieval")
+    if saved is None:
+        return category, []
+    if (not isinstance(saved, dict) or type(saved.get("version")) is not int
+            or saved["version"] != 1 or not isinstance(saved.get("category"), str)
+            or saved["category"] not in {"", *CATEGORIES}
+            or (category and saved["category"] != category)):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    ids = saved.get("candidateIds")
+    if not vector_search.valid_ids(ids) or len(ids) > CONDITION_LIMIT or len(set(ids)) != len(ids):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    rows = CaseCorpusDocument.objects.using("case_rag").filter(release=release, pk__in=ids)
+    if saved["category"]:
+        rows = rows.filter(category=saved["category"])
+    if ids and rows.count() != len(ids):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+    return saved["category"], ids
+
+
+def _condition_order(query, extra, vector_ids, condition_ids, selected):
+    """One deterministic prefix shared by first page and legacy-style paging."""
+    selected = set(selected)
+    prefix = [pk for pk in condition_ids if pk not in selected]
+    return list(dict.fromkeys(prefix + _fusion_pool(query, extra, vector_ids, list(selected))))
+
+
 def _verified_window(release, policy, selected_ids, page=1, pinned=()):
     """Scan ranked eligible rows once, retaining only the requested window and up to four pins."""
     required = policy.get("requiredTerms")
@@ -378,7 +429,8 @@ def assistant_case_page(parameters: dict, page: int) -> dict:
         if policy.get("mode") != "keyword":
             raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
 
-    query, terms = ranked_documents(release, question, category, infer_category=True)
+    effective_category, condition_ids = _condition_snapshot_scope(corpus, release, category)
+    query, terms = ranked_documents(release, question, effective_category, infer_category=True)
     head = []
     extra = None
     tail = [query.exclude(pk__in=pinned)]
@@ -398,12 +450,12 @@ def assistant_case_page(parameters: dict, page: int) -> dict:
     if not vector_search.valid_ids(vector_ids):
         raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
     if vector_ids and (len(set(vector_ids)) != len(vector_ids)
-                       or _vector_candidates(release, category, question, vector_ids) != vector_ids):
+                       or _vector_candidates(release, effective_category, question, vector_ids) != vector_ids):
         raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
-    vector_only = _vector_only(vector_ids, query, extra)
-    if extra is not None or vector_ids:
+    vector_only = _vector_only(vector_ids, query, extra) - set(condition_ids)
+    if extra is not None or vector_ids or condition_ids:
         selected = [row["id"] for row in first if row.get("selected")]
-        merged = _fusion_pool(query, extra, vector_ids, selected)
+        merged = _condition_order(query, extra, vector_ids, condition_ids, selected)
         head = [pk for pk in merged if pk not in pinned]
         skip = pinned + head
         tail = [query.exclude(pk__in=skip)]
@@ -463,11 +515,18 @@ def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_qu
             policy.update(candidateCount=candidates, excludedSelectedCount=excluded)
             result.update(documents=records, matchedCount=count, browsableCount=count, truncated=count > len(records))
             return result
-    query, terms = ranked_documents(release, question, category, infer_category=True)
+    condition = None
+    if assistant and getattr(settings, "CASE_ORAL_CONDITIONS_ENABLED", False):
+        condition = oral_search.plan(question, category)
+    effective_category = (condition["category"] if condition else "") or category
+    query, terms = ranked_documents(release, question, effective_category, infer_category=True)
     result["matchedCount"] = query.count()
     selected.sort(key=lambda document: ids.index(document.pk))
     remaining = max(0, ASSISTANT_PAGE_SIZE - len(selected))
     baseline = query.exclude(pk__in=ids)
+    condition_ids = _condition_candidates(release, query, condition, ids) if condition and remaining else []
+    if condition_ids or (condition and effective_category != category):
+        result["conditionRetrieval"] = {"version": 1, "category": effective_category, "candidateIds": condition_ids}
     extra = None
     corpus_model = CaseCorpusDocument.Category
     if rewrite_query:
@@ -504,16 +563,17 @@ def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_qu
             result["vectorRetrieval"] = {"status": "unavailable"}
         else:
             ranked_ids, partial = proposed
-            vector_ids = [pk for pk in _vector_candidates(release, category, question, ranked_ids) if pk not in ids]
-    vector_only = _vector_only(vector_ids, query, extra)
+            vector_ids = [pk for pk in _vector_candidates(release, effective_category, question, ranked_ids) if pk not in ids]
+    vector_only = _vector_only(vector_ids, query, extra) - set(condition_ids)
     if vector_ids:
         result["vectorRetrieval"] = {"status": "applied", "addedCount": len(vector_only)}
         if partial:
             result["vectorRetrieval"]["partial"] = True
         result["vectorCandidateIds"] = vector_ids
-        result["matchedCount"] += len(vector_only)
-    if extra is not None or vector_ids:
-        fused = _fusion_pool(query, extra, vector_ids, ids)[:remaining]
+    supplemented = _vector_only([*condition_ids, *vector_ids], query, extra)
+    result["matchedCount"] += len(supplemented)
+    if extra is not None or vector_ids or condition_ids:
+        fused = _condition_order(query, extra, vector_ids, condition_ids, ids)[:remaining]
         found = CaseCorpusDocument.objects.using("case_rag").filter(
             release=release, pk__in=fused
         ).select_related("release").in_bulk()
@@ -527,7 +587,7 @@ def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_qu
     matched_ids = set(query.filter(pk__in=displayed).values_list("pk", flat=True))
     if extra is not None:
         matched_ids.update(extra.filter(pk__in=displayed).values_list("pk", flat=True))
-    matched_ids.update(vector_only.intersection(displayed))
+    matched_ids.update(supplemented.intersection(displayed))
     result["truncated"] = result["matchedCount"] > len(matched_ids)
     # Hand-picked references outside the query also occupy a page slot.
     result["browsableCount"] = result["matchedCount"] + len(displayed) - len(matched_ids)
