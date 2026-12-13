@@ -81,8 +81,8 @@ pnpm dev --host 127.0.0.1 --port 5173 --strictPort
 1. 打开「智能分析 → 医案可视化」。默认方法是「记录统计」，另有用药特征、关联规则、聚类分析、证治关联、知识图谱。选择「知识图谱 → 参考医案库 → 肺纤维化」，确认分类。先看已有历史任务，点击「生成知识图谱」会在当前账号保存新任务。
 2. [CaseVisualizationWorkspace.tsx](../web/src/components/CaseVisualizationWorkspace.tsx) 的 `CaseResultWorkspace` 根据 `result.view === "relations"` 走 `isGraph` 分支，渲染 [CaseClinicalNetwork.tsx](../web/src/components/CaseClinicalNetwork.tsx)。同文件前面的 `AnalysisResults` 也有旧图谱代码，正常入口由前者接管。统计图另走 `RAnalysisGallery.tsx`、`RChartViewer.tsx` 和 `rWidgetDocument.ts`。
 3. [图谱 API](../web/src/api/case-visualization.ts) 在 `/api/v1/research/case-visualizations/` 读取范围或创建任务。摘要可带 `graphDataDeferred`。前端向 `<任务号>/graph/` 按页请求诊次索引与所选范围，每页最多 500 条。实体搜索目前只取首批 500 个候选。快速切换要丢弃旧响应。`<任务号>/graph/export/` 下载保存的完整任务 JSON。保持同源会话、CSRF、任务归属、审计和限流。
-4. 默认「按诊次」从诊次节点索引选择。可看病例主标识、诊次、来源、科研分层和待审核项，能回查时显示「打开参考医案」。「按实体」仅展示直接相连的关系。选择一味药时，画面可能主要是处方和药。点关系核对来源，再回到具体诊次看上下文。
-5. [布局代码](../web/src/components/caseNetworkLayout.ts) 按病、症（含舌脉）、证、治、方（含处方）、药分列，省略空组，每列最多 24 个节点。Canvas 画线，HTML 按钮呈现节点和关系标签。排序、曲线路径和文字避让用于减少交叉。内嵌图和大图各自缩放，大图支持适应窗口。
+4. 默认「按诊次」从[完整诊次索引](../web/src/components/caseVisitIndex.ts)选择。肺纤维化病例按本图谱内首次出现的来源行显示为 `PF-001`、`PF-002` 等，同一病例跨页复诊共用编号。不同任务的编号可能不同，跨图谱核对请查看原始来源。「打开参考医案」按任务和诊次回查生成时的版本。「按实体」仅展示直接相连的关系，点击关系可核对证据和来源诊次。
+5. [实体分类](../web/src/components/caseClinicalEntities.ts)和[布局](../web/src/components/caseNetworkLayout.ts)按病、症、证、治、方、药分列。方剂与本诊处方同色，分别保留方剂组成和实际用药。画布、实体搜索和关系明细隐藏舌象与脉象。顶部节点和关系总数仍按完整图谱统计，JSON 导出保留原始编号和关系。空列省略，每列最多 24 个节点。内嵌图和大图各自缩放，大图支持适应窗口。
 6. [构图规则](../python_app/apps/core/services/case_knowledge_graph.py) 定义 13 类临床关系。[证治映射](../python_app/apps/core/services/case_relation_mappings.py) 区分本诊证据、待审核候选和病名文献对应。保留「临床表现」与源码中的「临床表虚」两个不同标签。区分目录方药组成、本诊实际用药、剂量、加用及加药依据。不可仅凭同诊共现补造因果线。旧任务缺 `mappingVersion` 时保留重新生成提示。
 
 ## 已验证的进度与待验项
