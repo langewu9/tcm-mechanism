@@ -400,13 +400,16 @@ export function ResearchAssistantPage() {
   useEffect(() => {
     if (selection?.focus && referenceHeading.current) {
       const heading = referenceHeading.current;
-      heading.scrollIntoView({ block: "start" });
-      const mark = heading.parentElement?.querySelector<HTMLElement>("mark.assistant-review-mark");
-      // Keep the source title visible when the quote fits. For long excerpts focus the quote itself.
-      mark?.scrollIntoView({ block: "nearest" });
-      if (mark && heading.getBoundingClientRect().top < 96) {
-        mark.tabIndex = -1;
-        mark.focus({ preventScroll: true });
+      // Finish scrolling before measuring. A smooth scroll would still report the previous position.
+      heading.scrollIntoView({ block: "start", behavior: "instant" });
+      const marks = heading.parentElement?.querySelectorAll<HTMLElement>("mark.assistant-review-mark");
+      const first = marks?.[0];
+      // Category colours can split a quote into several marks. Reveal both ends if they fit.
+      marks?.[marks.length - 1]?.scrollIntoView({ block: "nearest", behavior: "instant" });
+      if (first && heading.getBoundingClientRect().top < 96) {
+        first.scrollIntoView({ block: "nearest", behavior: "instant" });
+        first.tabIndex = -1;
+        first.focus({ preventScroll: true });
       } else {
         heading.focus({ preventScroll: true });
       }

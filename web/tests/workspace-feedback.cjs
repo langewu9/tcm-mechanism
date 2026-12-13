@@ -513,6 +513,16 @@ const flush=async(h,beforeEffects)=>{for(let i=0;i<10;i++)await Promise.resolve(
     button(h,'查看出处 · 合成医案2 · 引文 '+(index+1)).props.onClick();h.render();
     assert.equal(detail().props.highlightQuote,line);
   }
+  const jumps=[];
+  const track=part=>({scrollIntoView({block,behavior}){jumps.push([part,block,behavior]);},
+    focus({preventScroll}){assert.ok(preventScroll);jumps.push([part,'focus']);}});
+  const marks=[track('first'),track('last')];
+  heading().props.ref.current={...track('heading'),parentElement:{querySelectorAll:()=>marks},
+    getBoundingClientRect:()=>({top:40})};
+  button(h,'查看出处 · 合成医案2 · 引文 1').props.onClick();h.render();
+  assert.deepEqual(jumps,[['heading','start','instant'],['last','nearest','instant'],
+    ['first','nearest','instant'],['first','focus']],'Measure after scrolling and keep a split quote in view');
+  assert.equal(marks[0].tabIndex,-1);
   assert.match(text(h.value),/同一诊次的条件分散/);
   assert.doesNotMatch(text(h.value),/仲景未选出引文/);h.cleanup();
   const declined=makeTask(120,9);
