@@ -391,3 +391,55 @@
   .assistant-review-grid :is(.assistant-review-summary, .assistant-review-source) { padding: 12px; }
   .assistant-review-grid .assistant-review-choice { flex-wrap: wrap; gap: 4px 8px; }
 }
+
+/* Optional field colouring uses the same six swatches as the demonstration. */
+.assistant-review-source .assistant-entity-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 7px 10px;
+  background: #f8f1e6;
+  border: 1px solid var(--review-line);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.assistant-entity-toggle input {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--color-cinnabar);
+}
+.assistant-entity-toggle small {
+  display: block;
+  color: var(--color-ink-soft);
+  font-size: 13px;
+}
+.assistant-review-source .assistant-entity-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.assistant-review-source .assistant-entity-legend li {
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--case-kind) 45%, #fffdf8);
+  border-radius: 999px;
+  font-size: 14px;
+}
+.assistant-review-source .assistant-entity-color {
+  background: color-mix(in srgb, var(--case-kind) 14%, #fffdf8);
+  color: #36241d;
+}
+.assistant-review-source .case-reference-text .assistant-entity-color {
+  box-shadow: inset 0 -2px var(--case-kind);
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.assistant-review-source .assistant-review-mark.assistant-entity-color {
+  background: #f9e5ac;
+}

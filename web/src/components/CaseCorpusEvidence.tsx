@@ -1,16 +1,27 @@
+import type { CSSProperties } from "react";
+import { decorateReferenceExcerpt } from "./caseEvidenceHighlights";
 import type { ReferenceCase } from "../api/caseCorpus";
 import "../styles/case-library.css";
 
-export function CaseCorpusEvidenceDetail({ record, excerptFirst = false, highlightQuote }: {
-  record: ReferenceCase; excerptFirst?: boolean; highlightQuote?: string;
+export function CaseCorpusEvidenceDetail({ record, excerptFirst = false, highlightQuote, showColors }: {
+  record: ReferenceCase; excerptFirst?: boolean; highlightQuote?: string; showColors?: boolean;
 }) {
   const text = record.originalExcerpt;
-  const position = text && highlightQuote ? text.indexOf(highlightQuote) : -1;
-  const excerpt = text ? <div>
+  const { segments, legend } = decorateReferenceExcerpt(text || "", record.clinicalFeatures, { showColors, quote: highlightQuote });
+  const excerpt = text ? <div className="case-reference-excerpt">
     <h4 className="section-title-sm">原案摘录</h4>
-    <p className="case-reference-text">{highlightQuote && position >= 0
-      ? <>{text.slice(0, position)}<mark className="assistant-review-mark">{highlightQuote}</mark>{text.slice(position + highlightQuote.length)}</>
-      : text}</p>
+    {showColors && (legend.length ? <ul className="assistant-entity-legend" aria-label="已标出的原案字段">
+      {legend.map(kind => <li key={kind.label} className="assistant-entity-color" style={{ "--case-kind": kind.color } as CSSProperties}>{kind.label}</li>)}
+    </ul> : <p className="section-help">这段摘录没有可以和原文逐字核对的分类字段。</p>)}
+    <p className="case-reference-text">{segments.map(part => {
+      const style = part.category ? { "--case-kind": part.category.color } as CSSProperties : undefined;
+      if (part.quoted) return <mark key={part.start}
+        className={part.category ? "assistant-review-mark assistant-entity-color" : "assistant-review-mark"}
+        style={style} title={part.category?.label}>{part.text}</mark>;
+      if (part.category) return <span key={part.start} className="assistant-entity-color"
+        style={style} title={part.category.label}>{part.text}</span>;
+      return part.text;
+    })}</p>
   </div> : excerptFirst ? <p className="section-help">这条证据未保存原案摘录，以下为本次保存的字段和出处。</p> : null;
 
   return <>

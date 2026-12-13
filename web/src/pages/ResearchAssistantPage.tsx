@@ -70,6 +70,7 @@ export function ResearchAssistantPage() {
   const [referenceSelection, setReferenceSelection] = useState<{
     taskId: number; key: string; quote?: string; focus: boolean;
   } | null>(null);
+  const [showSourceColors, setShowSourceColors] = useState(false);
   const referenceHeading = useRef<HTMLHeadingElement>(null);
   const answerHeading = useRef<HTMLHeadingElement>(null);
   const [pending, setPending] = useState<"catalog" | "question" | null>(null);
@@ -355,7 +356,12 @@ export function ResearchAssistantPage() {
                 <p className="section-help">原案对照 · 本次任务保存的证据</p>
                 <h3 className="section-title-sm assistant-review-source-heading" ref={referenceHeading} tabIndex={-1}>{activeRecord.title}</h3>
                 {activeRecord.visitStage && activeRecord.visitStage !== activeRecord.title && <p className="section-help">诊次：{activeRecord.visitStage}</p>}
-                <CaseCorpusEvidenceDetail record={activeRecord} excerptFirst highlightQuote={selectedQuote} />
+                {activeRecord.originalExcerpt && <label className="assistant-entity-toggle">
+                  <input type="checkbox" name="sourceColors" checked={showSourceColors}
+                    onChange={event => setShowSourceColors(event.target.checked)} />
+                  <span>按分类标色 <small>只标原文中能核对的字段</small></span>
+                </label>}
+                <CaseCorpusEvidenceDetail record={activeRecord} excerptFirst highlightQuote={selectedQuote} showColors={showSourceColors} />
                 <button type="button" className="btn btn-secondary assistant-review-return" onClick={returnToAnswer}>返回回答与证据</button>
               </section>}
             </div>}
