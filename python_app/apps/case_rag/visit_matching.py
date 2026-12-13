@@ -14,34 +14,50 @@ ALIASES = {
     "咳痰": ("咯痰", "咯白痰", "咯黄痰", "咳白痰", "咳黄痰", "咳黏痰", "咳粘痰", "咳吐白痰", "咳吐黄痰"),
 }
 SCOPES = {
-    "fibrosis_test": r"肺(?:间质)?纤维化|(?i:\bIPF\b)",
+    "fibrosis_test": r"(?:特发性)?肺(?:间质)?纤维化|(?i:(?<![a-z0-9])IPF(?![a-z0-9]))",
     "pulmonary": r"肺系|呼吸系统",
     "stroke": r"脑系|中风|脑卒中|卒中",
     "stomach": r"脾胃系?|消化系统|胃病|胃系",
     "pharyngitis": r"咽喉病|咽炎",
     "general": r"综合医案",
 }
-_REQUEST = re.compile(r"同一(?:次(?:就诊)?|诊次|就诊)|同时(?:出现|提到|记录|具有|存在|伴有?|有|包含|见|具备)|并?伴(?:有|随)?")
+_SAME = r"同(?:一(?:次(?:就诊)?|就诊)|一?诊次)"
+_REQUEST = re.compile(
+    rf"{_SAME}|同时(?:出现|提到|记录|具有|存在|伴有?|有|包含|见|具备)|"
+    r"并?伴(?:有|随)?|[既又](?=[^又]{2,16}又)|都有(?=的)|有(?=[^，。！？]{2,10}[和与、][^，。！？]{2,10}的)"
+)
 _QUOTED = re.compile(r'“[^“”\n]+”|"[^"\n]+"|「[^「」\n]+」|『[^『』\n]+』')
 _DISPLAY = re.compile(
-    r"[。！？；;?!\n]|[，,]\s*(?:请|并|再|同时)?(?:查看|核对|展示|列出|给出|摘录|注明|显示|提供|返回|分析|整理)"
+    r"[。！？；;?!\n]|(?:[，,]\s*(?:请|并|再|同时)?|并请?)(?:分别)?"
+    r"(?:查看|核对|展示|列出|给出|摘录|注明|显示|提供|返回|分析|整理)(?!\s*(?:同时|同一|同诊|既))"
 )
-_SUFFIX = re.compile(r"的(?:相关)?(?:[\u3400-\u9fff]{0,10})?(?:医案|病案|病例|记录|诊次|患者)|(?:医案|病例|记录)有哪些")
+_SUFFIX = re.compile(
+    r"(?:的(?:相关|参考|疾病)?(?:医案|病案|病例|记录|诊次|患者|原句|原文(?:依据)?)(?:有哪些|吗)?|"
+    r"(?:医案|病例|记录|的)有哪些|的吗)$"
+)
+_AFTER_TERMS = re.compile(rf"(?:在{_SAME}(?:同时)?出现|同时出现|都有)$")
 _INTRO = re.compile(
-    r"^(?:请问?|帮我|查询|寻找|检索|查找|找出|筛选|搜索|查|找|其中|主诉为?|临床表现为?|有|存在|出现|表现为|见|"
-    r"同一(?:次(?:就诊)?|诊次|就诊)|同时|伴有|提到|记录|包含|症状|具有|具备|"
+    r"^(?:请问?|帮我|查询|寻找|检索|查找|找出|筛选|搜索|[查找](?:一?下)?|其中|主诉为?|临床表现为?|有|存在|出现|表现为|见|"
+    rf"从|摘录|列出|哪些(?:诊次)?|{_SAME}|同时|伴有|提到|记录|包含|症状|具有|具备|"
     r"患者|病人|参考|相关|疾病|医案|病例|病案|中|里|的|在|[，,：:\s])+"
 )
+_PAIR = re.compile(r"[既又]有?\s*([^既又，,\s]+)\s*[，,]?\s*又有?\s*([^既又，,\s]+)")
 _LIST = re.compile(r"\s*(?:并?伴(?:有|随)?|以及|和|与|及|、|，|,)\s*|\s+")
 _NON_SYMPTOM = re.compile(r"病名|症状|证型|证候|方药|方剂|处方|治法|证据|原文|病案|病例|医案|记录|药物|依据")
-_UNCLEAR = re.compile(r"或|否认|排除|疑似|可能|不伴|并无|未见|无[症咳痰]|初诊|复诊|[一二三四五六七八九十\d]+诊(?!次)")
+_UNCLEAR = re.compile(
+    r"否认|排除|疑似|可能|不伴|不要|不含|不包括|没有|无(?!力)|未见|未出现|既往|家属|家族史|"
+    r"跨诊|不同诊|分两次|不同次|先后|还要|另需|还得|必须|需同时|要求同时|同时还|同时也|[。！？；;?!\n]\s*或|仅限|只限|"
+    r"初诊|复诊|首诊|末诊|(?<!同)[一二三四五六七八九十\d]+(?:次就)?诊(?!次)"
+)
 
 
 def plan(question, category, inferred):
     """Parse only the filter, not a second instruction to display other fields."""
     policy = {"version": VERSION, "mode": "keyword", "requiredTerms": [],
               "candidateCount": 0, "excludedSelectedCount": 0}
-    clause = _DISPLAY.split(question, 1)[0].strip()
+    # “有没有” asks for presence. “其中一诊” is an example, not 初诊.
+    request = question.replace("有没有", "有").replace("其中一诊", "其中一条")
+    clause = _DISPLAY.split(request, 1)[0].strip()
     quoted = list(_QUOTED.finditer(clause))
     explicit = _REQUEST.search(clause)
     if re.search(r"常伴|伴(?:有|随)?(?:哪些|什么|何种|哪种)|同时(?:展示|列出|查看|整理)", clause):
@@ -56,7 +72,8 @@ def plan(question, category, inferred):
         return policy
 
     policy["mode"] = "needs_clarification"
-    if _UNCLEAR.search(clause):
+    # A second sentence may further restrict the search, e.g. “仅限复诊”.
+    if _UNCLEAR.search(request) or re.search(r"或|分别", clause):
         return policy
     scopes = [key for key, pattern in SCOPES.items() if re.search(pattern, clause)]
     if len(scopes) > 1:
@@ -72,15 +89,25 @@ def plan(question, category, inferred):
     elif not scopes and inferred:
         scopes = [inferred, "general"] + (["fibrosis_test"] if inferred == "pulmonary" else [])
 
-    condition = _SUFFIX.split(clause, 1)[0].strip()
+    condition = clause
     for pattern in SCOPES.values():
         condition = re.sub(pattern, "", condition)
+    condition = _AFTER_TERMS.sub("", _SUFFIX.sub("", condition.strip()))
     condition = _INTRO.sub("", condition).strip()
+    pair = _PAIR.fullmatch(condition)
+    if pair:
+        items = pair.groups()
+        if any(_LIST.search(item) for item in items):
+            return policy
+    elif "既" in condition or "又" in condition:
+        return policy
+    else:
+        items = _LIST.split(condition)
     words = []
-    for item in _LIST.split(condition):
+    for item in items:
         token = item[1:-1].strip() if _QUOTED.fullmatch(item) else item
         if (not re.fullmatch(r"[\u3400-\u9fff]{2,10}", token) or _NON_SYMPTOM.search(token)
-                or re.search(r"^(?:不|无|未|有|非|否)|并且|或者|但是|至少|同时|[的了]", token)):
+                or re.search(r"^(?:不|无|未|有|非|否|要有|还需)|并且|或者|但是|至少|同时|[的了]", token)):
             return policy
         words.append(token)
     words = list(dict.fromkeys(words))

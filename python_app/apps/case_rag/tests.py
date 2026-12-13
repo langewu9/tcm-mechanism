@@ -308,12 +308,73 @@ class CaseCorpusTests(APITestCase):
             ("检索偏瘫伴有失语的脑系病例，列出方药原文。", stroke),
             ("胃痛伴反酸的脾胃系医案", stomach),
             ("同一诊次同时出现“干咳”和“气短”", lung),
+            ("同诊次同时出现干咳和气短", lung),
+            ("干咳和气短在同一诊次出现", lung),
+            ("同一诊次同时出现干咳和气短并摘录原文", lung),
+            ("查一下中风里既有偏瘫又有失语的医案", stroke),
         ):
             with self.subTest(question=question):
                 snap = build_case_snapshot(question, assistant=True)
                 self.assertEqual(snap["matchPolicy"]["mode"], "same_visit")
                 self.assertEqual([row["id"] for row in snap["documents"]], [target.pk])
                 self.assertEqual(len(snap["documents"][0]["matchEvidence"]), 2)
+
+    def test_equivalent_same_visit_requests_preserve_terms_scope_and_verbatim_proof(self):
+        hit = self.make_document("pair", "fibrosis_test", text="主诉：干咳，活动后气短。")
+        self.make_document("denied", "fibrosis_test", text="主诉：干咳，无气短。")
+        self.make_document("split", "fibrosis_test", text="初诊：干咳。二诊：气短。")
+        self.make_document("other", "pulmonary", text=hit.original_text)
+        for question in (
+            "肺纤维化医案中，同一诊次同时出现“干咳”和“气短”的记录有哪些？请摘录一条原文依据。",
+            "请从肺纤维化医案中摘录同时包含“干咳”和“气短”的原句。",
+            "肺纤维化医案中，哪些诊次同时出现“干咳”和“气短”？请摘录原句。",
+            "查一下肺纤维化里既干咳又气短的医案",
+            "IPF里有哪些干咳伴气短的医案？",
+            "请列出肺纤维化医案中同时出现干咳和气短的原句",
+            "肺纤维化里有干咳、气短的病例吗？",
+            "特发性肺纤维化中，干咳伴气短的有哪些？",
+            "肺纤维化里有没有干咳和气短同时出现的病例？",
+            "肺纤维化里干咳和气短都有的医案有哪些？",
+            "肺纤维化医案中有干咳和气短的有哪些？",
+            "肺纤维化病人既有干咳，又有气短的记录。",
+            "帮我找下肺纤维化里又干咳又气短的病例",
+            "肺纤维化中，干咳伴气短的记录有哪些？请摘录其中一诊的原文依据。",
+            "肺纤维化，干咳伴气短的有哪些",
+            "肺间质纤维化医案中，请摘录同时包含干咳和气短的原句。",
+            "哪些肺纤维化医案同一诊次有干咳与气短？",
+            "肺纤维化医案中，哪些诊次同时有干咳和气短？",
+            "肺纤维化，既有干咳又有气短的有哪些？请分别摘录原文或出处。",
+        ):
+            with self.subTest(question=question):
+                snap = build_case_snapshot(question, assistant=True)
+                policy = snap["matchPolicy"]
+                self.assertEqual(policy["mode"], "same_visit")
+                self.assertEqual(policy["requiredTerms"], ["干咳", "气短"])
+                self.assertEqual(policy["categories"], ["fibrosis_test"])
+                self.assertEqual((policy["candidateCount"], snap["matchedCount"]), (3, 1))
+                self.assertEqual([row["id"] for row in snap["documents"]], [hit.pk])
+                self.assertEqual(snap["documents"][0]["matchEvidence"], [
+                    {"term": term, "quote": "干咳，活动后气短"} for term in ("干咳", "气短")
+                ])
+
+    def test_same_visit_phrasing_does_not_discard_other_conditions(self):
+        for question in (
+            "请从中风医案中摘录同时包含偏瘫或失语的原句。",
+            "查一下既干咳又不伴气短的医案",
+            "肺纤维化，干咳伴气短的有哪些？仅限复诊。",
+            "肺纤维化，干咳伴气短的无发热医案",
+            "哪些诊次同时出现干咳和气短？请排除初诊。",
+            "查一下既往干咳又气短的医案",
+            "查一下既干咳又气短或胸痛的医案",
+            "查一下既干咳又气短的医案。不要有发热。",
+            "肺纤维化同时出现干咳和气短。还要有胸痛。",
+            "肺纤维化同诊次同时出现干咳和气短。需同时发热。",
+            "查一下既干咳又气短的医案。或者胸痛也行。",
+        ):
+            with self.subTest(question=question):
+                snap = build_case_snapshot(question, assistant=True)
+                self.assertEqual(snap["matchPolicy"]["mode"], "needs_clarification")
+                self.assertEqual(snap["documents"], [])
 
     @patch("apps.core.services.research_assistant._validated_model_text")
     @patch("apps.core.services.query_rewrite.rewrite_query_terms")
