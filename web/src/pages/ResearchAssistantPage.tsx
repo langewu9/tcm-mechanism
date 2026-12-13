@@ -7,7 +7,7 @@ import { getAnalysisTask, type AnalysisTask } from "../api/datasets";
 import { restoreLatestAssistantTask } from "../api/task-restoration";
 import { searchCatalogEntities, type KnowledgeEntity, type KnowledgeSearchPage } from "../api/catalog";
 import { getCaseCorpusSummary, type CaseCategory, type CaseCorpusSummary, type ReferenceCase } from "../api/caseCorpus";
-import { CaseCorpusEvidence } from "../components/CaseCorpusEvidence";
+import { CaseCorpusEvidenceDetail } from "../components/CaseCorpusEvidence";
 
 const entityTypes = [
   ["", "全部实体"], ["disease", "疾病"], ["herb", "中药"], ["formula", "方剂"],
@@ -47,14 +47,11 @@ type AssistantResult = {
   };
 };
 
-function showCitation(id: number) {
-  const source = document.getElementById("assistant-case-" + id);
-  if (source instanceof HTMLDetailsElement) {
-    source.open = true;
-    source.querySelector("summary")?.focus({ preventScroll: true });
-    source.scrollIntoView({ block: "start" });
-  }
+function referenceKey(record: ReferenceCase) {
+  return record.refId || "legacy:" + record.id;
 }
+
+const REVIEW_SOURCE_ID = "assistant-review-source";
 
 function errorMessage(error: unknown) {
   return error instanceof ApiError ? error.message : "请求未完成，请稍后重试。";
@@ -70,6 +67,11 @@ export function ResearchAssistantPage() {
   const [allowModel, setAllowModel] = useState(false);
   const [allowRewrite, setAllowRewrite] = useState(false);
   const [task, setTask] = useState<AnalysisTask | null>(null);
+  const [referenceSelection, setReferenceSelection] = useState<{
+    taskId: number; key: string; quote?: string; focus: boolean;
+  } | null>(null);
+  const referenceHeading = useRef<HTMLHeadingElement>(null);
+  const answerHeading = useRef<HTMLHeadingElement>(null);
   const [pending, setPending] = useState<"catalog" | "question" | null>(null);
   const busy = pending !== null;
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -187,6 +189,7 @@ export function ResearchAssistantPage() {
     searchSequence.current += 1;
     setError(null);
     setTask(null);
+    setReferenceSelection(null);
     setPending("question");
     // Consent covers this attempt only, including when the request fails.
     const useModel = allowModel && canUseModel;
@@ -211,6 +214,31 @@ export function ResearchAssistantPage() {
   const direct = result?.answerOrigin === "direct";
   const rewrite = result?.evidence?.caseCorpus?.queryRewrite;
   const citedEvidence = new Set(result?.citations ?? []);
+  const caseRecords = result?.evidence?.cases ?? [];
+  const selection = referenceSelection?.taskId === task?.id ? referenceSelection : null;
+  const activeRecord = caseRecords.find(record => selection?.key === referenceKey(record))
+    ?? caseRecords.find(record => citedEvidence.has(record.refId))
+    ?? caseRecords[0];
+  const selectedQuote = activeRecord && selection?.key === referenceKey(activeRecord) ? selection?.quote : undefined;
+
+  useEffect(() => {
+    if (selection?.focus && referenceHeading.current) {
+      referenceHeading.current.focus({ preventScroll: true });
+      referenceHeading.current.scrollIntoView({ block: "nearest" });
+    }
+  }, [selection]);
+
+  function chooseReference(record: ReferenceCase, options?: { quote?: string; focus?: boolean }) {
+    if (!task) return;
+    setReferenceSelection({
+      taskId: task.id, key: referenceKey(record), quote: options?.quote, focus: Boolean(options?.focus),
+    });
+  }
+
+  function returnToAnswer() {
+    answerHeading.current?.focus({ preventScroll: true });
+    answerHeading.current?.scrollIntoView({ block: "nearest" });
+  }
   const allEvidence = [
     ...(result?.evidence?.entities ?? []).map((item) => ({ refId: item.refId, title: `${item.label} · ${item.stableId}`, detail: `${item.source ?? "来源未登记"} ${item.sourceVersion ?? ""}` })),
     ...(result?.evidence?.relations ?? []).map((item) => ({ refId: item.refId, title: `${item.subject} → ${item.object} · ${item.predicate}`, detail: `${item.source} ${item.sourceVersion} / ${item.sourceRecordId}${item.evidenceText ? ` · ${item.evidenceText}` : ""}` })),
@@ -221,7 +249,7 @@ export function ResearchAssistantPage() {
       <div className="page-heading"><div className="page-heading-copy"><h1 className="page-title">远志助手 · 正式检索</h1><p className="page-description">检索本地参考医案，核对每条回答的出处。</p></div><div className="workspace-actions"><Link to="/assistant" className="btn btn-secondary">返回助手演示</Link><Link to="/research" className="btn btn-secondary"><Search size={16} />浏览知识目录</Link></div></div>
       {restoring && <p className="notice-info workspace-notice" role="status">正在读取最近的助手任务…</p>}
       {restoreError && <div className="notice-error workspace-notice" role="alert"><p>最近任务读取失败：{restoreError}</p><button className="btn btn-secondary" type="button" disabled={restoring || busy} onClick={() => setRestoreAttempt((value) => value + 1)}>重新读取历史任务</button></div>}
-      <div className="case-workspace-grid workspace-split assistant-research">
+      <div className={"case-workspace-grid workspace-split assistant-research" + (activeRecord ? " assistant-research--compare" : "")}>
         <section className="workspace-split-stack">
           <form className="panel case-form" onSubmit={(event) => void submitQuestion(event)}>
             <div className="panel-header"><div><h2 className="section-title-sm">提出研究问题</h2><p className="section-help">参考医案按诊次检索，结果保存到当前账号。</p></div><span className="page-heading-icon"><Bot size={19} /></span></div>
@@ -249,6 +277,7 @@ export function ResearchAssistantPage() {
             {error && <div className="notice-error" role="alert">{error}</div>}
             <div className="case-form-footer">
               <p>{allowModel ? "请核对摘录与原案。" : allowRewrite ? "仅用仲景提取检索词。" : "未勾选时仅检索原文。"}</p>
+              {activeRecord && <button type="button" className="btn btn-secondary" onClick={returnToAnswer}>查看本次对照</button>}
               <button className="btn btn-primary" type="submit" disabled={busy || restoring || !question.trim()}>
                 {pending === "question" ? <><LoaderCircle size={15} className="spin" />正在提交…</> : <><Bot size={15} />{allowModel ? "检索并分析" : "检索证据"}</>}
               </button>
@@ -278,35 +307,58 @@ export function ResearchAssistantPage() {
             <div className="case-list-heading" role="status"><div><p className="section-help">任务 #{task.id}</p><h2 className="section-title-sm">{task.status === "queued" || task.status === "running" ? "正在整理证据" : task.status === "succeeded" ? "证据与回答" : "任务未完成"}</h2></div><span className={`status-badge ${task.status === "succeeded" ? "status-success" : task.status === "failed" ? "status-warning" : ""}`}>{taskStatusLabels[task.status]}{["queued", "running"].includes(task.status) ? ` · ${task.progress}%` : ""}</span></div>
             {task.status === "failed" && <div className="notice-error" role="alert">{task.error_summary}</div>}
             {pollError && <div className="notice-error" role="alert"><p>暂时无法读取任务进度：{pollError} 任务未重新提交。</p><button className="btn btn-secondary" type="button" onClick={() => { setPollError(null); setPollAttempt((value) => value + 1); }}>重新读取任务</button></div>}
-            {result && <>
-              {result.answer && <>
-                <h3 className="section-title-sm">{direct ? "原案直接摘录" : result.answerMode === "verbatim" ? "仲景 1.5B · 证据摘录" : "模型回答"}</h3>
-                {result.answerMode === "verbatim" ? result.answer.split("\n").map((line, index) => {
-                  const ref = result.quoteReferences?.[index];
-                  const record = ref ? result.evidence?.cases?.find(item => item.refId === ref) : undefined;
-                  return <div className="assistant-answer" key={index}>
-                    <p>{line}</p>
-                    {record && <button type="button" className="assistant-source" aria-controls={`assistant-case-${record.id}`} onClick={() => showCitation(record.id)}>
-                      <Search size={14} />查看出处 · {record.title}
-                    </button>}
-                  </div>;
-                }) : <p className="assistant-answer">{result.answer}</p>}
-                <p className="section-help">{!direct && <>{result.model?.name ?? "未知模型"} · {result.model?.version ?? "版本未知"} · </>}请核对引用，勿用于临床决策。</p>
-              </>}
-              <p className="section-help">本次问题　{String(task.input_parameters.question ?? "")}</p>
-              {rewrite && <p className="section-help">
-                {result.evidence?.caseCorpus?.available === false ? "医案库不可用，未转换问题。" : rewriteLabels[rewrite.status]}
-                {rewrite.terms?.length ? ` 检索词：${rewrite.terms.join("、")}` : ""}
-              </p>}
-              {!result.answer && <p className="section-help">检索完成，以下为本次参考记录。</p>}
-              {result.uncertainties?.map((item, index) => <p className="notice-info" key={index}>{item}</p>)}
-              {result.evidence?.caseCorpus && (result.evidence.caseCorpus.available ? <p className="section-help">关键词命中 {result.evidence.caseCorpus.matchedCount} 条 · 展示 {(result.evidence.cases ?? []).length} 条（含手动选择）。命中按记录计，可能包含复诊或否定描述。</p> : <p className="notice-info">参考医案库暂不可用，本次仅展示知识目录记录。</p>)}
-              {result.evidence?.truncated && <p className="notice-info">命中记录超过本次展示上限，当前展示相关度最高的医案与关系记录。</p>}
-              <h3 className="section-title-sm">参考医案 · {(result.evidence?.cases ?? []).length} 条</h3>
-              <CaseCorpusEvidence records={result.evidence?.cases ?? []} citations={result.citations} sourcePrefix="assistant-case-" />
-              {!(result.evidence?.cases ?? []).length && <p className="section-help">没有命中参考医案，可以更换症状、证型或分类。</p>}
-              {allEvidence.length > 0 && <><h3 className="section-title-sm">知识目录证据 · {allEvidence.length} 条</h3><ul className="proteomics-pathways">{allEvidence.map((item) => <li key={item.refId}><strong>{citedEvidence.has(item.refId) ? "已引用 · " : ""}{item.title}</strong><span>{item.detail}</span></li>)}</ul></>}
-            </>}
+            {result && <div className={activeRecord ? "assistant-review-grid" : undefined}>
+              <div className="assistant-review-summary">
+                {activeRecord && <h3 className="section-title-sm" ref={answerHeading} tabIndex={-1}>回答与证据</h3>}
+                {result.answer && <>
+                  <h3 className="section-title-sm">{direct ? "原案直接摘录" : result.answerMode === "verbatim" ? "仲景 1.5B · 证据摘录" : "模型回答"}</h3>
+                  {result.answerMode === "verbatim" ? result.answer.split("\n").map((line, index) => {
+                    const ref = result.quoteReferences?.[index];
+                    const record = ref ? caseRecords.find(item => item.refId === ref) : undefined;
+                    return <div className="assistant-answer" key={index}>
+                      <p>{line}</p>
+                      {record && <button type="button" className="assistant-source" aria-controls={REVIEW_SOURCE_ID} onClick={() => chooseReference(record, { quote: line, focus: true })}>
+                        <Search size={14} />查看出处 · {record.title}
+                      </button>}
+                    </div>;
+                  }) : <>
+                    <p className="assistant-answer">{result.answer}</p>
+                    {caseRecords.filter(record => citedEvidence.has(record.refId)).map(record =>
+                      <button type="button" key={referenceKey(record)} className="assistant-source" aria-controls={REVIEW_SOURCE_ID}
+                        onClick={() => chooseReference(record, { focus: true })}><Search size={14} />查看出处 · {record.title}</button>)}
+                  </>}
+                  <p className="section-help">{!direct && <>{result.model?.name ?? "未知模型"} · {result.model?.version ?? "版本未知"} · </>}请核对引用，勿用于临床决策。</p>
+                </>}
+                <p className="section-help">本次问题　{String(task.input_parameters.question ?? "")}</p>
+                {rewrite && <p className="section-help">
+                  {result.evidence?.caseCorpus?.available === false ? "医案库不可用，未转换问题。" : rewriteLabels[rewrite.status]}
+                  {rewrite.terms?.length ? ` 检索词：${rewrite.terms.join("、")}` : ""}
+                </p>}
+                {!result.answer && <p className="section-help">检索完成，以下为本次参考记录。</p>}
+                {result.uncertainties?.map((item, index) => <p className="notice-info" key={index}>{item}</p>)}
+                {result.evidence?.caseCorpus && (result.evidence.caseCorpus.available ? <p className="section-help">关键词命中 {result.evidence.caseCorpus.matchedCount} 条 · 展示 {(result.evidence.cases ?? []).length} 条（含手动选择）。命中按记录计，可能包含复诊或否定描述。</p> : <p className="notice-info">参考医案库暂不可用，本次仅展示知识目录记录。</p>)}
+                {result.evidence?.truncated && <p className="notice-info">命中记录超过本次展示上限，当前展示相关度最高的医案与关系记录。</p>}
+                <h3 className="section-title-sm">参考医案 · {caseRecords.length} 条</h3>
+                {caseRecords.length ? <ul className="assistant-review-choices">
+                  {caseRecords.map(record => <li key={referenceKey(record)}>
+                    <button type="button" className="assistant-review-choice" aria-controls={REVIEW_SOURCE_ID}
+                      aria-current={activeRecord === record ? "true" : undefined}
+                      onClick={() => chooseReference(record, { focus: true })}>
+                      <span>{record.title}{record.visitStage && record.visitStage !== record.title ? " · " + record.visitStage : ""}</span>
+                      {citedEvidence.has(record.refId) && <span className="status-badge assistant-cited">已引用</span>}
+                    </button>
+                  </li>)}
+                </ul> : <p className="section-help">没有命中参考医案，可以更换症状、证型或分类。</p>}
+                {allEvidence.length > 0 && <><h3 className="section-title-sm">知识目录证据 · {allEvidence.length} 条</h3><ul className="proteomics-pathways">{allEvidence.map((item) => <li key={item.refId}><strong>{citedEvidence.has(item.refId) ? "已引用 · " : ""}{item.title}</strong><span>{item.detail}</span></li>)}</ul></>}
+              </div>
+              {activeRecord && <section className="assistant-review-source" id={REVIEW_SOURCE_ID} aria-label="原案对照">
+                <p className="section-help">原案对照 · 本次任务保存的证据</p>
+                <h3 className="section-title-sm assistant-review-source-heading" ref={referenceHeading} tabIndex={-1}>{activeRecord.title}</h3>
+                {activeRecord.visitStage && activeRecord.visitStage !== activeRecord.title && <p className="section-help">诊次：{activeRecord.visitStage}</p>}
+                <CaseCorpusEvidenceDetail record={activeRecord} excerptFirst highlightQuote={selectedQuote} />
+                <button type="button" className="btn btn-secondary assistant-review-return" onClick={returnToAnswer}>返回回答与证据</button>
+              </section>}
+            </div>}
           </section>}
         </section>
       </div>

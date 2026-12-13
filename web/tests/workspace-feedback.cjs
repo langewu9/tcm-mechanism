@@ -61,7 +61,7 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
     '../api/task-restoration':{restoreLatestAssistantTask:deferred('restore',calls)},
     '../api/catalog':{searchCatalogEntities:deferred('search',calls)},
     '../api/caseCorpus':{getCaseCorpusSummary:()=>Promise.resolve({available:true,recordCount:2,modelConfiguration:{configured:true,name:"ZhongJing-3-1.5B-V2"},categories:[{key:"fibrosis_test",label:"肺纤维化",count:2}],...capabilities})},
-    '../components/CaseCorpusEvidence':{CaseCorpusEvidence:'CaseCorpusEvidence'},
+    '../components/CaseCorpusEvidence':{CaseCorpusEvidenceDetail:'CaseCorpusEvidenceDetail'},
   });
   const task=(id,status='succeeded',answer='保存的回答')=>({id,task_type:'research_assistant',status,input_parameters:{question:'保存的问题',modelConsentRecorded:true},result:{answer,evidence:{entities:[],relations:[]}}});
   const called=name=>calls.filter(call=>call.name===name);
@@ -117,7 +117,7 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   // Reopen a saved extract: quote order can differ from source order. Never guess a missing source.
   const saved=task(91,'succeeded','摘录乙\n无匹配出处\n摘录甲\n旧摘录无编号');
   Object.assign(saved.result,{answerMode:'verbatim',quoteReferences:['B','unknown','A'],citations:['A','B']});
-  saved.result.evidence.cases=[{id:11,refId:'A',title:'合成甲'},{id:22,refId:'B',title:'合成乙'},{id:33,title:'旧记录无编号'}];
+  saved.result.evidence.cases=[{id:11,refId:'A',title:'合成甲',visitStage:'初诊',originalExcerpt:'前文。摘录甲。后文。'},{id:22,refId:'B',title:'合成乙',visitStage:'二诊',originalExcerpt:'前文。摘录乙。后文。'},{id:33,title:'旧记录无编号'}];
   const submissions=called('create').length;
   h=assistant();h.render('ResearchAssistantPage');await flush(h);
   assert.equal(consent().props.disabled,true,'Cannot grant consent while the saved question is loading');
@@ -126,19 +126,35 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   const links=nodes(h.value).filter(node=>node.type==='button'&&node.props.className?.split(' ').includes('assistant-source'));
   assert.equal(links.length,2,'Only quotes with a known source are actionable');
   assert.match(text(links[0]),/合成乙/);assert.match(text(links[1]),/合成甲/);
-  const evidence=harness('src/components/CaseCorpusEvidence.tsx',{'../styles/case-library.css':{}});
-  evidence.render('CaseCorpusEvidence',find(h,node=>node.type==='CaseCorpusEvidence').props);
-  const target=find(evidence,node=>node.type==='details'&&text(node).includes('合成乙'));
-  assert.equal(links[0].props['aria-controls'],target.props.id);
+  const detail=()=>find(h,node=>node.type==='CaseCorpusEvidenceDetail');
+  const pane=()=>find(h,node=>node.props?.id==='assistant-review-source');
+  const heading=()=>find(h,node=>node.props?.className?.includes('assistant-review-source-heading'));
+  assert.ok(text(pane()).includes('合成甲'),'A cited case is preselected without jumping or calling APIs');
+  assert.equal(links[0].props['aria-controls'],pane().props.id);
+  assert.equal(detail().props.record.refId,'A');
   let focused=false,scrolled=false;
-  global.HTMLDetailsElement=class {
-    querySelector(selector){assert.equal(selector,'summary');return {focus(){focused=true;}};}
-    scrollIntoView(){scrolled=true;}
-  };
-  const details=new HTMLDetailsElement();
-  global.document={getElementById(id){assert.ok(id);assert.equal(id,target.props.id);return details;}};
-  try { links[0].props.onClick(); } finally { delete global.document;delete global.HTMLDetailsElement; }
-  assert.ok(details.open&&focused&&scrolled,'The cited case opens, receives focus and scrolls into view');
+  heading().props.ref.current={focus(opts){assert.equal(opts.preventScroll,true);focused=true;},scrollIntoView(){scrolled=true;}};
+  links[0].props.onClick();h.render();
+  assert.ok(focused&&scrolled,'Citing a case focuses and scrolls to the comparison pane');
+  assert.ok(text(pane()).includes('诊次：二诊'));
+  assert.equal(detail().props.record.refId,'B');
+  assert.equal(detail().props.highlightQuote,'摘录乙');
+  const evidence=harness('src/components/CaseCorpusEvidence.tsx',{'../styles/case-library.css':{}});
+  evidence.render('CaseCorpusEvidenceDetail',detail().props);
+  assert.equal(text(find(evidence,node=>node.type==='mark')),'摘录乙');
+  assert.ok(text(evidence.value).includes('前文。摘录乙。后文。'));
+  evidence.render('CaseCorpusEvidenceDetail',{...detail().props,highlightQuote:'不在原文的摘录'});
+  assert.ok(!nodes(evidence.value).some(node=>node.type==='mark'),'Never invent an exact match in the source');
+  const choices=()=>nodes(h.value).filter(node=>node.type==='button'&&node.props.className==='assistant-review-choice');
+  assert.equal(choices()[1].props['aria-current'],'true');
+  choices()[0].props.onClick();h.render();
+  assert.ok(text(pane()).includes('诊次：初诊'));
+  assert.equal(detail().props.highlightQuote,undefined,'Selecting a source clears a previous span highlight');
+  assert.equal(choices()[0].props['aria-current'],'true');
+  let returned=false;
+  find(h,node=>node.type==='h3'&&text(node)==='回答与证据').props.ref.current={focus(){returned=true;},scrollIntoView(){}};
+  button(h,'返回回答与证据').props.onClick();
+  assert.ok(returned,'Return link regains a sensible focus target on narrow screens');
   assert.equal(consent().props.checked,false);assert.equal(called('create').length,submissions);
   consent().props.onChange({target:{checked:true}});h.render();questionForm().props.onSubmit(event);h.render();
   const attempt=called('create').at(-1);
@@ -206,7 +222,7 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
   modelOnly.resolve(direct);await flush(h);
   assert.match(text(h.value),/原案直接摘录/);
   assert.doesNotMatch(text(h.value),/未知模型|仲景 1.5B · 证据摘录|模型回答/);
-  assert.equal(button(h,'查看出处 · 合成出处').props['aria-controls'],'assistant-case-9');
+  assert.equal(button(h,'查看出处 · 合成出处').props['aria-controls'],'assistant-review-source');
   assert.ok(!rewrite().props.checked&&!consent().props.checked);
   for (const status of ['unavailable','not_needed','no_terms','no_matches']){
     optIn();consent().props.onChange({target:{checked:true}});h.render();const both=send();
@@ -218,5 +234,5 @@ const flush=async h=>{for(let i=0;i<10;i++)await Promise.resolve();h.render();};
     assert.ok(!rewrite().props.checked&&!consent().props.checked);
   }
   h.cleanup();
-  console.log('PASS: safe upload errors; confirmation cancel/accept/duplicate/unmount; assistant entry, restoration, quote navigation, independent one-shot rewrite and model consent, rewrite fallback, duplicate submit, read-only retry, stale result and unmount isolation.');
+  console.log('PASS: safe upload errors; confirmation cancel/accept/duplicate/unmount; assistant entry, restoration, side-by-side source selection and exact quote highlighting, independent one-shot rewrite and model consent, rewrite fallback, duplicate submit, read-only retry, stale result and unmount isolation.');
 })().catch(error=>{console.error(error.stack);process.exitCode=1;});
