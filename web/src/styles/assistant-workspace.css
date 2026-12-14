@@ -446,6 +446,10 @@ html:has(.assistant-research) { scroll-padding-block: 96px 100px; }
   background: #f9e5ac;
 }
 
+/* A confirmation card contains a heading, explanation and actions, not an inline callout. */
+.assistant-research .assistant-clarification { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
+.assistant-research .assistant-clarification > p,
+.assistant-research .assistant-clarification > h3 { margin: 0; }
 .assistant-research .assistant-clarification-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .assistant-research .assistant-clarification-actions .btn { min-height: 44px; white-space: normal; text-align: left; }
 .assistant-research .case-reference-fields .assistant-source { margin-left: 8px; }

@@ -523,13 +523,13 @@ export function ResearchAssistantPage() {
           {pending === "question" && <div className="panel empty-state" role="status"><LoaderCircle size={25} className="spin" /><strong>正在提交问题…</strong></div>}
           {!task && !restoring && pending !== "question" && <div className="panel empty-state"><CircleHelp size={25} /><strong>等待问题</strong><p>提交后在这里查看证据和最近一次任务结果。</p></div>}
           {task && <section className="panel assistant-task-result">
-            <div className="case-list-heading" role="status"><div><p className="section-help">任务 #{task.id}</p><h2 className="section-title-sm">{task.status === "queued" || task.status === "running" ? "正在整理证据" : needsClarification ? "待确认条件" : task.status === "succeeded" ? "证据与回答" : "任务未完成"}</h2></div><span className={`status-badge ${task.status === "succeeded" ? "status-success" : task.status === "failed" ? "status-warning" : ""}`}>{taskStatusLabels[task.status]}{["queued", "running"].includes(task.status) ? ` · ${task.progress}%` : ""}</span></div>
+            <div className="case-list-heading" role="status"><div><p className="section-help">任务 #{task.id}</p><h2 className="section-title-sm">{task.status === "queued" || task.status === "running" ? "正在整理证据" : needsClarification ? "待确认条件" : task.status === "succeeded" ? "证据与回答" : "任务未完成"}</h2></div><span className={`status-badge ${needsClarification || task.status === "failed" ? "status-warning" : task.status === "succeeded" ? "status-success" : ""}`}>{needsClarification ? "待确认" : taskStatusLabels[task.status]}{["queued", "running"].includes(task.status) ? ` · ${task.progress}%` : ""}</span></div>
             {task.status === "failed" && <div className="notice-error" role="alert">{task.error_summary}</div>}
             {pollError && <div className="notice-error" role="alert"><p>暂时无法读取任务进度：{pollError} 任务未重新提交。</p><button className="btn btn-secondary" type="button" onClick={() => { setPollError(null); setPollAttempt((value) => value + 1); }}>重新读取任务</button></div>}
             {result && <div className={activeRecord ? "assistant-review-grid" : undefined}>
               <div className="assistant-review-summary">
                 {activeRecord && <h3 className="section-title-sm" ref={answerHeading} tabIndex={-1}>回答与证据</h3>}
-                {caseCorpus?.available && (needsClarification ? (clarification ? <section className="notice-info" aria-label="确认症状条件">
+                {caseCorpus?.available && (needsClarification ? (clarification ? <section className="notice-info assistant-clarification" aria-label="确认症状条件">
                   <h3 className="section-title-sm">先确认一个条件</h3>
                   <p>你要找「{clarification.term}」出现的医案，还是原文明确记载没有「{clarification.term}」的医案？</p>
                   {clarification.positiveTerms.length > 0 && <p>同时仍要求本次就诊有：{clarification.positiveTerms.join("、")}。</p>}
@@ -612,7 +612,7 @@ export function ResearchAssistantPage() {
                   {result.evidence?.caseCorpus?.available === false ? "医案库不可用，未转换问题。" : rewriteLabels[rewrite.status]}
                   {rewrite.terms?.length ? ` 检索词：${rewrite.terms.join("、")}` : ""}
                 </p>}
-                {result.uncertainties?.map((item, index) => <p className="notice-info" key={index}>{item}</p>)}
+                {!clarification && result.uncertainties?.map((item, index) => <p className="notice-info" key={index}>{item}</p>)}
                 {caseCorpus?.available === false && <p className="notice-info">参考医案库暂不可用，本次仅展示知识目录记录。</p>}
                 {result.evidence?.truncated && !caseCorpus?.truncated && <p className="notice-info">目录关系超过本次展示上限，仅展示部分记录。</p>}
                 {caseRecords.length > 0 && <h3 className="section-title-sm">参考医案 · 本页 {caseRecords.length} 条</h3>}
