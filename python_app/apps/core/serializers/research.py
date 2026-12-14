@@ -259,8 +259,14 @@ class ResearchAssistantRequestSerializer(serializers.Serializer):
     caseIds = serializers.ListField(child=serializers.IntegerField(min_value=1), max_length=4, required=False, default=list)
     caseCategory = serializers.ChoiceField(choices=["", *CaseCorpusDocument.Category.values], required=False, default="")
     confirmModelSharing = serializers.BooleanField(default=False)
+    confirmationTaskId = serializers.IntegerField(min_value=1, required=False)
+    confirmationChoice = serializers.ChoiceField(choices=["present", "absent"], required=False)
 
     def validate(self, attrs):
+        if ("confirmationChoice" in attrs) != ("confirmationTaskId" in attrs):
+            raise serializers.ValidationError({"confirmationChoice": "请选择原问题的一个有效条件。"})
+        if "confirmationChoice" in attrs and any(attrs[k] for k in ("useModel", "rewriteQuery", "useVector", "confirmModelSharing")):
+            raise serializers.ValidationError({"confirmationChoice": "确认后的条件只做本机原文核验，不调用模型。"})
         if attrs["useModel"] and not attrs["confirmModelSharing"]:
             raise serializers.ValidationError({
                 "confirmModelSharing": "请先确认本次问题、所选知识记录及检索到的医案片段可以发送到已配置的本机/内网模型。"

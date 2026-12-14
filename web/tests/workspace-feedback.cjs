@@ -578,6 +578,59 @@ const flush=async(h,beforeEffects)=>{for(let i=0;i<10;i++)await Promise.resolve(
   assert.match(text(h.value),/请核对医案范围.*重新检索/);
   assert.doesNotMatch(text(h.value),/同诊次同时满足|关键词候选|没有找到参考医案|本页 0 条|暂无足够原文依据/);
   h.cleanup();
+  const polarityQuestion='肺纤维化医案，同一诊次“干咳”且是否有“气短”？';
+  const confirmTask=task(130,'succeeded','');
+  Object.assign(confirmTask.input_parameters,{question:polarityQuestion,caseCategory:'fibrosis_test',entityIds:[],caseIds:[]});
+  confirmTask.result.evidence.cases=[];
+  confirmTask.result.evidence.caseCorpus={
+    available:true,matchedCount:0,browsableCount:0,truncated:false,categories:[{key:'fibrosis_test',label:'肺纤维化'}],
+    matchPolicy:{version:1,mode:'needs_clarification',requiredTerms:[],candidateCount:0,excludedSelectedCount:0,
+      clarification:{version:1,term:'气短',positiveTerms:['干咳'],categories:['fibrosis_test']}},
+  };
+  const confirmStart=called('create').length;
+  await openCaseTask(confirmTask);
+  assert.match(text(h.value),/先确认一个条件.*同时仍要求本次就诊有：干咳.*范围：肺纤维化/);
+  assert.equal(called('create').length,confirmStart,'Clarification is read-only until a choice');
+  assert.deepEqual(choices(),[]);
+  button(h,'暂不检索').props.onClick();h.render();
+  assert.equal(called('create').length,confirmStart,'Cancelling creates no task');
+  assert.equal(find(h,n=>n.props?.id==='assistant-question').props.value,polarityQuestion);
+  assert.match(text(h.value),/已取消，原问题保留/);h.cleanup();
+  await openCaseTask(confirmTask);
+  find(h,n=>n.props?.id==='assistant-question').props.onChange({target:{value:'另一个问题'}});
+  h.render();assert.match(text(h.value),/草稿或范围已变化/);
+  assert.doesNotMatch(text(h.value),/查原文明示没有/);h.cleanup();
+  await openCaseTask(confirmTask);
+  consent().props.onChange({target:{checked:true}});h.render();
+  const negate=button(h,'查原文明示没有「气短」').props.onClick;
+  negate();negate();h.render();
+  assert.equal(called('create').length,confirmStart+1);
+  const confirmAttempt=called('create').at(-1);
+  assert.equal(confirmAttempt.args[0].question,polarityQuestion);
+  assert.equal(confirmAttempt.args[0].caseCategory,'fibrosis_test');
+  assert.equal(confirmAttempt.args[0].confirmationTaskId,130);
+  assert.equal(confirmAttempt.args[0].confirmationChoice,'absent');
+  assert.equal(confirmAttempt.args[0].useModel,false);
+  assert.equal(confirmAttempt.args[0].confirmModelSharing,false);
+  confirmAttempt.reject(new Error('fail'));await flush(h);
+  assert.match(text(h.value),/先确认一个条件/,'A failed confirmation can be retried');
+  button(h,'查原文明示没有「气短」').props.onClick();h.render();
+  const completed=task(131,'succeeded','');
+  completed.result.evidence.cases=[{...caseRecord(1),matchEvidence:[
+    {term:'干咳',quote:'有干咳',polarity:'present'},
+    {term:'气短',quote:'否认气短',polarity:'absent'},
+  ]}];
+  completed.result.evidence.caseCorpus={available:true,matchedCount:1,browsableCount:1,truncated:false,matchPolicy:{
+    version:1,mode:'polarity_visit',polarity:'absent',requiredTerms:['干咳','气短'],candidateCount:2,excludedSelectedCount:0,
+  }};
+  completed.input_parameters.question=polarityQuestion;
+  called('create').at(-1).resolve(completed);await flush(h);
+  assert.match(text(h.value),/同诊条件：干咳、原文明示没有气短/);
+  assert.match(text(h.value),/没写不算没有/);
+  assert.match(text(h.value),/否认气短/);
+  assert.match(text(h.value),/明确没有气短/);
+  find(h,n=>n.props?.['aria-label']==='定位原文：明确没有气短').props.onClick();h.render();
+  assert.equal(detail().props.highlightQuote,'否认气短');h.cleanup();
   await openCaseTask(makeTask(104,9));const unmounted=turn();h.cleanup();const afterUnmount=h.writes;
   assert.ok(unmounted.args[2].aborted);unmounted.resolve(pageData(2));await flush(h);
   assert.equal(h.writes,afterUnmount,'No writes after leaving the page');

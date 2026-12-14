@@ -494,6 +494,102 @@ class CaseCorpusTests(APITestCase):
         }}
         self.assertEqual(assistant_case_page(saved, 2)["count"], 6)
 
+    @patch("apps.core.services.research_assistant._validated_model_text")
+    @patch("apps.core.services.query_rewrite.rewrite_query_terms")
+    @patch("apps.case_rag.vector_search.search")
+    @patch("apps.core.tasks.run_research_assistant_task.apply_async")
+    def test_confirmation_preserves_query_scope_and_only_matches_explicit_current_evidence(self, enqueue, vector, rewrite, model):
+        absence = [
+            self.make_document(f"absence-{i}", text="主诉：仍有咳嗽，否认咳痰。")
+            for i in range(6)
+        ]
+        present = self.make_document("affirmative", text="主诉：有咳嗽、有咳痰。")
+        for i, text in enumerate((
+            "主诉：咳嗽，不详是否咳痰。", "主诉：咳嗽，未提及咳痰。", "主诉：咳嗽，没问咳痰。",
+            "主诉：咳嗽，患者家属否认咳痰。", "主诉：咳嗽，既往否认咳痰。",
+            "初诊：有咳嗽。\n复诊：否认咳痰。", "主诉：咳嗽，否认咳痰？",
+            "主诉：咳嗽，否认咳痰；现病史：有咳痰。",
+            "主诉：无咳嗽，咳痰。", "主诉：有咳嗽、咳痰，否认发热。",
+        )):
+            self.make_document(f"polarity-reject-{i}", text=text)
+        self.make_document("wrong-category", category="stomach", text="主诉：仍有咳嗽，否认咳痰。")
+        question = "肺系医案，同一诊次“咳嗽”且是否有“咳痰”？"
+        self.authenticate()
+        payload = {"question": question, "entityIds": [], "caseCategory": "pulmonary"}
+        url = reverse("research-assistant")
+        first = self.client.post(url, {**payload, "rewriteQuery": True, "useVector": True}, format="json")
+        self.assertEqual(first.status_code, 202)
+        original = AnalysisTask.objects.get(pk=first.data["id"])
+        offered = original.input_parameters["evidenceSnapshot"]
+        self.assertEqual(offered["cases"], [])
+        self.assertEqual(offered["caseCorpus"]["matchedCount"], 0)
+        self.assertEqual(offered["caseCorpus"]["matchPolicy"]["clarification"], {
+            "version": 1, "term": "咳痰", "positiveTerms": ["咳嗽"], "categories": ["pulmonary"],
+        })
+        original.status = AnalysisTask.Status.SUCCEEDED
+        original.save(update_fields=["status"])
+        confirm = {**payload, "confirmationTaskId": original.pk, "confirmationChoice": "absent"}
+        for bad in ({**confirm, "question": "是否有“发热”？"},
+                    {**confirm, "caseCategory": "stomach"},
+                    {**confirm, "useVector": True},
+                    {**payload, "confirmationChoice": "absent"}):
+            self.assertEqual(self.client.post(url, bad, format="json").status_code, 400)
+        found = self.client.post(url, confirm, format="json")
+        self.assertEqual(found.status_code, 202)
+        saved = AnalysisTask.objects.get(pk=found.data["id"])
+        params = saved.input_parameters
+        self.assertEqual(params["question"], question)
+        self.assertEqual(params["confirmationChoice"], "absent")
+        self.assertFalse(params["useModel"])
+        snapshot = params["evidenceSnapshot"]
+        rows = snapshot["cases"] + assistant_case_page(params, 2)["results"]
+        self.assertEqual(snapshot["caseCorpus"]["matchedCount"], 6)
+        self.assertEqual({row["id"] for row in rows}, {doc.pk for doc in absence})
+        self.assertTrue(all(row["matchEvidence"][-1] == {
+            "term": "咳痰", "polarity": "absent", "quote": "否认咳痰",
+        } for row in rows))
+        self.assertIsNone(run_research_assistant(saved)["model"])
+        yes = self.client.post(url, {**confirm, "confirmationChoice": "present"}, format="json")
+        self.assertEqual(yes.status_code, 202)
+        yes_task = AnalysisTask.objects.get(pk=yes.data["id"])
+        self.assertEqual(yes_task.input_parameters["evidenceSnapshot"]["cases"][0]["id"], present.pk)
+        intruder = get_user_model().objects.create_user(username="other-polarity-user")
+        self.client.force_authenticate(intruder)
+        self.assertEqual(self.client.post(url, confirm, format="json").status_code, 400)
+        self.authenticate()
+        original.input_parameters["evidenceSnapshot"]["caseCorpus"]["checksumSha256"] = "x"*64
+        original.save(update_fields=["input_parameters"])
+        self.assertEqual(self.client.post(url, confirm, format="json").status_code, 400)
+        rewrite.assert_not_called()
+        vector.assert_not_called()
+        model.assert_not_called()
+
+    def test_explicit_negation_searches_without_confirmation_but_does_not_infer_absence(self):
+        direct = self.make_document("explicit-denial", text="主诉：没有咳痰。")
+        self.make_document("no-mention", text="主诉：干咳。")
+        self.make_document("explicit-positive", text="主诉：咳痰。")
+        self.make_document("other-state", text="主诉：没有白痰。")
+        self.make_document("unclear", text="主诉：没有咳痰？")
+        self.make_document("contradictory-synonym", text="主诉：否认咳痰。现病史：咳黄痰。")
+        self.make_document("context-only", text="家属：否认咳痰。")
+        match = build_case_snapshot("这次没咳痰", category="pulmonary", assistant=True)
+        self.assertEqual(match["matchPolicy"]["mode"], "polarity_visit")
+        self.assertEqual(match["matchPolicy"]["polarity"], "absent")
+        self.assertEqual([row["id"] for row in match["documents"]], [direct.pk])
+        suffix_scope = build_case_snapshot("找本次没有咳痰的肺系医案", assistant=True)
+        self.assertEqual(suffix_scope["matchPolicy"]["categories"], ["pulmonary", "fibrosis_test"])
+        self.assertEqual([row["id"] for row in suffix_scope["documents"]], [direct.pk])
+        normal = build_case_snapshot("有没有咳痰的医案", category="pulmonary", assistant=True)
+        self.assertEqual(normal["matchPolicy"]["mode"], "keyword")
+        complex_case = build_case_snapshot("家属没有咳痰，患者咳嗽", assistant=True)
+        self.assertEqual(complex_case["matchPolicy"]["mode"], "needs_clarification")
+        self.assertFalse(complex_case["documents"])
+        tail = build_case_snapshot(
+            "同一诊次同时有咳嗽和气短。且没咳痰。", category="pulmonary", assistant=True,
+        )
+        self.assertEqual(tail["matchPolicy"]["mode"], "needs_clarification")
+        self.assertFalse(tail["documents"])
+
     def test_same_visit_phrasing_does_not_discard_other_conditions(self):
         for question in (
             "请从中风医案中摘录同时包含偏瘫或失语的原句。",

@@ -6,7 +6,7 @@ import re
 from django.conf import settings
 from django.db import OperationalError, ProgrammingError
 from django.db.models import Case, Count, IntegerField, Q, Value, When
-from . import oral_search, vector_search, visit_matching
+from . import condition_confirmation, oral_search, vector_search, visit_matching
 from .models import CaseCorpusDocument, RagCorpusRelease
 
 CORPUS_SLUG = "curated-tcm-cases"
@@ -335,9 +335,13 @@ def _verified_window(release, policy, selected_ids, page=1, pinned=()):
     categories = policy.get("categories")
     same_sentence = policy.get("sameSentence", False)
     source_guard = policy.get("sourceGuard", 0)
+    is_polarity = policy.get("mode") == "polarity_visit"
+    if is_polarity and (policy.get("polarityVersion") != 1 or policy.get("polarity") not in {"present", "absent"}
+                        or same_sentence or not isinstance(required, list) or len(required) > 2):
+        raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
     if (type(same_sentence) is not bool or type(source_guard) is not int
             or source_guard not in {0, visit_matching.SOURCE_GUARD}
-            or not isinstance(required, list) or not 2 <= len(required) <= 6
+            or not isinstance(required, list) or not (1 if is_polarity else 2) <= len(required) <= 6
             or not all(isinstance(t, str) and re.fullmatch(r"[\u3400-\u9fff]{2,10}", t) for t in required)
             or not isinstance(categories, list)
             or not all(isinstance(key, str) and key in CATEGORIES for key in categories)):
@@ -348,7 +352,7 @@ def _verified_window(release, policy, selected_ids, page=1, pinned=()):
     terms = []
     for term in required:
         condition = Q()
-        for word in ((term,) if same_sentence else visit_matching.variants(term)):
+        for word in ((term,) if same_sentence or is_polarity else visit_matching.variants(term)):
             condition |= Q(original_text__icontains=word) | Q(search_text__icontains=word)
             terms.append(word)
         query = query.filter(condition)
@@ -361,7 +365,10 @@ def _verified_window(release, policy, selected_ids, page=1, pinned=()):
     rows = query.values_list("pk", "original_text", "structured_data")
     for pk, text, fields in rows.iterator(chunk_size=100):
         candidates += 1
-        proof = visit_matching.verify(text, fields, required, same_sentence=same_sentence, source_guard=source_guard)
+        if is_polarity:
+            proof = condition_confirmation.verify(text, fields, required, policy["polarity"])
+        else:
+            proof = visit_matching.verify(text, fields, required, same_sentence=same_sentence, source_guard=source_guard)
         if not proof:
             continue
         matched += 1
@@ -385,6 +392,22 @@ def _verified_window(release, policy, selected_ids, page=1, pinned=()):
     for pk, proof in picked:
         record = _assistant_record(found[pk], terms, selected=pk in selected)
         record["matchEvidence"] = proof
+        if is_polarity and any(item["quote"] not in record["originalExcerpt"] for item in proof):
+            raw = found[pk].original_text
+            windows = []
+            for quote in dict.fromkeys(item["quote"] for item in proof):
+                start = raw.find(quote)
+                if start < 0:
+                    raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
+                windows.append((max(0, start - 100), min(len(raw), start + len(quote) + 100)))
+            windows.sort()
+            if len(windows) == 2 and windows[0][1] >= windows[1][0]:
+                windows = [(windows[0][0], max(windows[0][1], windows[1][1]))]
+            record["originalExcerpt"] = "\n…\n".join(raw[a:b] for a, b in windows)
+            if windows[0][0]:
+                record["originalExcerpt"] = "…" + record["originalExcerpt"]
+            if windows[-1][1] < len(raw):
+                record["originalExcerpt"] += "…"
         records.append(record)
     return records, matched, candidates, len(selected_ids) - len(selected)
 
@@ -428,7 +451,7 @@ def assistant_case_page(parameters: dict, page: int) -> dict:
     if policy is not None:
         if not isinstance(policy, dict) or policy.get("version") != visit_matching.VERSION:
             raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
-        if policy.get("mode") in {"same_visit", "needs_clarification"}:
+        if policy.get("mode") in {"same_visit", "needs_clarification", "polarity_visit"}:
             return _verified_page(release, corpus, first, pinned, page)
         if policy.get("mode") != "keyword":
             raise CaseCorpusUnavailable(ASSISTANT_PAGE_UNAVAILABLE)
@@ -487,7 +510,7 @@ def assistant_case_page(parameters: dict, page: int) -> dict:
     return {"page": page, "pageSize": ASSISTANT_PAGE_SIZE, "count": count, "results": results}
 
 
-def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False, assistant=False, use_vector=False) -> dict:
+def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False, assistant=False, use_vector=False, confirmation=None) -> dict:
     release = active_release()
     result = {**corpus_summary(release), "matchedCount": 0, "browsableCount": 0, "truncated": False, "documents": []}
     if assistant and use_vector:
@@ -508,6 +531,12 @@ def build_case_snapshot(question: str, case_ids=None, category="", *, rewrite_qu
     # original keyword semantics. Only new assistant requests opt into a policy.
     if assistant:
         policy = visit_matching.plan(question, category, query_domain(question))
+        local_policy = condition_confirmation.policy(question, category, confirmation)
+        if local_policy and (local_policy.get("clarification") or local_policy.get("mode") == "polarity_visit"
+                             or policy["mode"] in {"keyword", "same_visit"}):
+            policy = local_policy
+        if confirmation is not None and policy["mode"] != "polarity_visit":
+            raise CaseCorpusUnavailable("原问题的确认条件已失效，请重新检索。")
         result["matchPolicy"] = policy
         if policy["mode"] != "keyword":
             if rewrite_query:

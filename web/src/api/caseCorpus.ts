@@ -14,7 +14,7 @@ export type ReferenceCase = {
   clinicalFeatures: Record<string, string>; source: string; sourceLink: string; sourceDoctor: string;
   sourceSheet: string; sourceVersion: string; recordStatus: string; originalExcerpt: string;
   vectorOnly?: boolean;
-  matchEvidence?: { term: string; quote: string }[];
+  matchEvidence?: { term: string; quote: string; polarity?: "present" | "absent" }[];
   originalText?: string; structuredData?: Record<string, string | null>; workbookName?: string; visitStage?: string;
   contentSha256?: string; sourceChecksumSha256?: string; selected?: boolean;
 };

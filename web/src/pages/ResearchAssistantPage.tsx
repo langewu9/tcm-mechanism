@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Bot, CircleHelp, LoaderCircle, Search, X } from "lucide-react";
 import { ApiError } from "../api/client";
-import { createResearchAssistantTask, getAssistantCasePage } from "../api/assistant";
+import { createResearchAssistantTask, getAssistantCasePage, type SymptomPolarity } from "../api/assistant";
 import { getAnalysisTask, type AnalysisTask } from "../api/datasets";
 import { restoreLatestAssistantTask } from "../api/task-restoration";
 import { searchCatalogEntities, type KnowledgeEntity, type KnowledgeSearchPage } from "../api/catalog";
@@ -50,10 +50,12 @@ type AssistantResult = {
       browsableCount?: number;
       matchPolicy?: {
         version: 1;
-        mode: "same_visit" | "keyword" | "needs_clarification";
+        mode: "same_visit" | "polarity_visit" | "keyword" | "needs_clarification";
         requiredTerms: string[];
         sameSentence?: boolean;
-        clarificationReason?: "unsupported_medication_filter";
+        clarificationReason?: "unsupported_medication_filter" | "conditional_query";
+        clarification?: { version: 1; term: string; positiveTerms: string[]; categories: string[] };
+        polarity?: SymptomPolarity;
         categories?: string[];
         candidateCount: number;
         excludedSelectedCount: number;
@@ -101,6 +103,7 @@ export function ResearchAssistantPage() {
   const [allowRewrite, setAllowRewrite] = useState(false);
   const [allowVector, setAllowVector] = useState(false);
   const [task, setTask] = useState<AnalysisTask | null>(null);
+  const [dismissedClarification, setDismissedClarification] = useState<number | null>(null);
   const [referenceSelection, setReferenceSelection] = useState<{
     taskId: number; key: string; quote?: string; focus: boolean;
   } | null>(null);
@@ -247,9 +250,11 @@ export function ResearchAssistantPage() {
     setSelected((items) => items.some((item) => item.id === entity.id) || items.length >= 8 ? items : [...items, entity]);
   }
 
-  async function submitQuestion(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submitQuestion(event?: FormEvent<HTMLFormElement>, choice?: SymptomPolarity) {
+    event?.preventDefault();
     if (!question.trim() || submitting.current || busy || restoring) return;
+    if (choice && (!task || !clarification || !canConfirmCurrentDraft)) return;
+    const confirmationTaskId = choice ? task?.id : undefined;
     submitting.current = true;
     taskGeneration.current += 1;
     setRestoreError(null); setPollError(null);
@@ -257,13 +262,13 @@ export function ResearchAssistantPage() {
     setError(null);
     cancelPageRequest();
     setCaseBrowse(null);
-    setTask(null);
+    if (!choice) setTask(null);
     setReferenceSelection(null);
     setPending("question");
     // Consent covers this attempt only, including when the request fails.
-    const useModel = allowModel && canUseModel;
-    const rewriteQuery = allowRewrite && canRewrite;
-    const useVector = allowVector && canUseVector;
+    const useModel = !choice && allowModel && canUseModel;
+    const rewriteQuery = !choice && allowRewrite && canRewrite;
+    const useVector = !choice && allowVector && canUseVector;
     clearConsent();
     try {
       const created = await createResearchAssistantTask({
@@ -275,6 +280,7 @@ export function ResearchAssistantPage() {
         ...(vectorAvailable ? { useVector } : {}),
         caseIds: referenceCases.map(record => record.id),
         caseCategory,
+        ...(choice && confirmationTaskId ? { confirmationTaskId, confirmationChoice: choice } : {}),
       });
       if (!mounted.current) return;
       setTask(created);
@@ -306,10 +312,23 @@ export function ResearchAssistantPage() {
   const vector = caseCorpus?.vectorRetrieval;
   // Never infer strict matching from the wording of a restored question.
   const policy = caseCorpus?.matchPolicy?.version === 1 ? caseCorpus.matchPolicy : undefined;
-  const sameVisit = policy?.mode === "same_visit" && Array.isArray(policy.requiredTerms)
+  const sameVisit = (policy?.mode === "same_visit" || policy?.mode === "polarity_visit") && Array.isArray(policy.requiredTerms)
     && policy.requiredTerms.length > 0 && policy.requiredTerms.every(term => typeof term === "string" && term.trim())
     ? policy : undefined;
   const needsClarification = policy?.mode === "needs_clarification";
+  const polarityVisit = sameVisit?.mode === "polarity_visit" ? sameVisit : undefined;
+  const clarification = needsClarification && policy?.clarification?.version === 1
+    && typeof policy.clarification.term === "string" && policy.clarification.term
+    && Array.isArray(policy.clarification.positiveTerms) && Array.isArray(policy.clarification.categories)
+    ? policy.clarification : undefined;
+  const saved = task?.input_parameters;
+  const sameIds = (value: unknown, current: number[]) =>
+    Array.isArray(value) && value.length === current.length && value.every((id, i) => id === current[i]);
+  const canConfirmCurrentDraft = task?.status === "succeeded" && question.trim() === saved?.question
+    && caseCategory === (saved?.caseCategory ?? "") && sameIds(saved?.entityIds, selected.map(row => row.id))
+    && sameIds(saved?.caseIds, referenceCases.map(row => row.id)) && dismissedClarification !== task?.id;
+  const clarificationScope = caseCorpus?.categories?.filter(item => clarification?.categories.includes(item.key))
+    .map(item => item.label).join("、");
   const searchedCategories = caseCorpus?.categories?.filter(item => sameVisit?.categories?.includes(item.key))
     .map(item => item.label).join("、");
   const browse = caseBrowse?.taskId === task?.id ? caseBrowse : null;
@@ -343,7 +362,8 @@ export function ResearchAssistantPage() {
     for (const item of activeRecord.matchEvidence) {
       if (!sameVisit.requiredTerms.includes(item?.term) || typeof item.quote !== "string" || !item.quote.trim()) continue;
       const terms = matchQuotes.get(item.quote) ?? [];
-      if (!terms.includes(item.term)) matchQuotes.set(item.quote, [...terms, item.term]);
+      const label = polarityVisit && item.polarity === "absent" ? "明确没有" + item.term : item.term;
+      if (!terms.includes(label)) matchQuotes.set(item.quote, [...terms, label]);
     }
   }
 
@@ -418,7 +438,7 @@ export function ResearchAssistantPage() {
     }
   }, [selection]);
 
-  function chooseReference(record: ReferenceCase, options?: { citation: true; quote?: string }) {
+  function chooseReference(record: ReferenceCase, options?: { citation?: true; quote?: string }) {
     if (!task) return;
     if (options?.citation) showSnapshot();
     setReferenceSelection({ taskId: task.id, key: referenceKey(record), quote: options?.quote, focus: true });
@@ -503,22 +523,40 @@ export function ResearchAssistantPage() {
           {pending === "question" && <div className="panel empty-state" role="status"><LoaderCircle size={25} className="spin" /><strong>正在提交问题…</strong></div>}
           {!task && !restoring && pending !== "question" && <div className="panel empty-state"><CircleHelp size={25} /><strong>等待问题</strong><p>提交后在这里查看证据和最近一次任务结果。</p></div>}
           {task && <section className="panel assistant-task-result">
-            <div className="case-list-heading" role="status"><div><p className="section-help">任务 #{task.id}</p><h2 className="section-title-sm">{task.status === "queued" || task.status === "running" ? "正在整理证据" : task.status === "succeeded" ? "证据与回答" : "任务未完成"}</h2></div><span className={`status-badge ${task.status === "succeeded" ? "status-success" : task.status === "failed" ? "status-warning" : ""}`}>{taskStatusLabels[task.status]}{["queued", "running"].includes(task.status) ? ` · ${task.progress}%` : ""}</span></div>
+            <div className="case-list-heading" role="status"><div><p className="section-help">任务 #{task.id}</p><h2 className="section-title-sm">{task.status === "queued" || task.status === "running" ? "正在整理证据" : needsClarification ? "待确认条件" : task.status === "succeeded" ? "证据与回答" : "任务未完成"}</h2></div><span className={`status-badge ${task.status === "succeeded" ? "status-success" : task.status === "failed" ? "status-warning" : ""}`}>{taskStatusLabels[task.status]}{["queued", "running"].includes(task.status) ? ` · ${task.progress}%` : ""}</span></div>
             {task.status === "failed" && <div className="notice-error" role="alert">{task.error_summary}</div>}
             {pollError && <div className="notice-error" role="alert"><p>暂时无法读取任务进度：{pollError} 任务未重新提交。</p><button className="btn btn-secondary" type="button" onClick={() => { setPollError(null); setPollAttempt((value) => value + 1); }}>重新读取任务</button></div>}
             {result && <div className={activeRecord ? "assistant-review-grid" : undefined}>
               <div className="assistant-review-summary">
                 {activeRecord && <h3 className="section-title-sm" ref={answerHeading} tabIndex={-1}>回答与证据</h3>}
-                {caseCorpus?.available && (needsClarification ? <p className="notice-info">
+                {caseCorpus?.available && (needsClarification ? (clarification ? <section className="notice-info" aria-label="确认症状条件">
+                  <h3 className="section-title-sm">先确认一个条件</h3>
+                  <p>你要找「{clarification.term}」出现的医案，还是原文明确记载没有「{clarification.term}」的医案？</p>
+                  {clarification.positiveTerms.length > 0 && <p>同时仍要求本次就诊有：{clarification.positiveTerms.join("、")}。</p>}
+                  <p>医案范围：{clarificationScope || "全部病系"}。没选之前不会按任何一边查。</p>
+                  {canConfirmCurrentDraft ? <div className="assistant-clarification-actions">
+                    <button className="btn btn-secondary" type="button" disabled={busy}
+                      onClick={() => void submitQuestion(undefined, "present")}>查明确有「{clarification.term}」</button>
+                    <button className="btn btn-secondary" type="button" disabled={busy}
+                      onClick={() => void submitQuestion(undefined, "absent")}>查原文明示没有「{clarification.term}」</button>
+                    <button className="btn btn-secondary" type="button" disabled={busy}
+                      onClick={() => { if (task) setDismissedClarification(task.id); }}>暂不检索</button>
+                  </div> : <p>{dismissedClarification === task?.id ? "已取消，原问题保留。" : "草稿或范围已变化，请重新提交后再确认。"}</p>}
+                </section> : <p className="notice-info">
                   {policy?.clarificationReason === "unsupported_medication_filter"
                     ? "暂不支持核验同诊或同方的用药条件，未按症状单独返回结果。"
-                    : "请核对医案范围，并明确需要同时出现的症状。例如：同一诊次同时出现“干咳”和“气短”。修改后重新检索。"}
-                </p> : sameVisit ? <>
+                    : policy?.clarificationReason === "conditional_query"
+                      ? "这句的症状、肯否或诊次没有对齐，暂不返回候选。请保留原条件，改明确后重新检索。"
+                      : "请核对医案范围，并明确需要同时出现的症状。例如：同一诊次同时出现“干咳”和“气短”。修改后重新检索。"}
+                </p>) : sameVisit ? <>
                   <h3 className="section-title-sm">{sameVisit.sameSentence ? "同一句原文同时满足" : "同诊次同时满足"} · {caseCorpus.matchedCount} 条</h3>
                   <p className="section-help">
-                    <strong>{sameVisit.sameSentence ? "同句条件：" : "同诊条件："}{sameVisit.requiredTerms.join("、")}。</strong>
+                    <strong>{sameVisit.sameSentence ? "同句条件：" : "同诊条件："}{sameVisit.requiredTerms.map((term, i) =>
+                      polarityVisit?.polarity === "absent" && i === sameVisit.requiredTerms.length - 1 ? "原文明示没有" + term : term).join("、")}。</strong>
                     {searchedCategories && "范围：" + searchedCategories + "。"}
-                    核验前候选 {sameVisit.candidateCount} 条。按原文保守筛选，排除否认、存疑及他人描述，可能漏检。
+                    核验前候选 {sameVisit.candidateCount} 条。{polarityVisit
+                      ? "仅使用本诊原案正文；没写不算没有，存疑、他人和跨诊记载不算证据。"
+                      : "按原文保守筛选，排除否认、存疑及他人描述，可能漏检。"}
                     {sameVisit.excludedSelectedCount > 0 && "已排除不符合条件的手选医案 " + sameVisit.excludedSelectedCount + " 条。"}
                   </p>
                 </> : <>
@@ -616,7 +654,11 @@ export function ResearchAssistantPage() {
                   <h4 className="section-title-sm">同诊次原文依据</h4>
                   <dl className="case-reference-fields" aria-label="同诊次原文依据">
                     {Array.from(matchQuotes, ([quote, terms]) => <div className="case-reference-wide" key={quote}>
-                      <dt>{terms.join("、")}</dt><dd>{quote}</dd>
+                      <dt>{terms.join("、")}</dt><dd>{quote}
+                        {polarityVisit && <button className="assistant-source" type="button"
+                          aria-label={"定位原文：" + terms.join("、")}
+                          onClick={() => chooseReference(activeRecord, { quote })}>定位原文</button>}
+                      </dd>
                     </div>)}
                   </dl>
                 </>}

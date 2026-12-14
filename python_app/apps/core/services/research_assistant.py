@@ -32,15 +32,15 @@ class ResearchAssistantError(ValueError):
     """Safe validation or model configuration error for the research assistant."""
 
 
-def _case_retrieval_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False, use_vector=False) -> dict:
+def _case_retrieval_snapshot(question: str, case_ids=None, category="", *, rewrite_query=False, use_vector=False, confirmation=None) -> dict:
     from apps.case_rag.services import CaseCorpusUnavailable, build_case_snapshot
     try:
-        return build_case_snapshot(question, case_ids, category, rewrite_query=rewrite_query, assistant=True, use_vector=use_vector)
+        return build_case_snapshot(question, case_ids, category, rewrite_query=rewrite_query, assistant=True, use_vector=use_vector, confirmation=confirmation)
     except CaseCorpusUnavailable as exc:
         raise ResearchAssistantError(str(exc)) from exc
 
 
-def build_evidence_snapshot(entity_ids: list[int], question: str = "", case_ids=None, category="", *, rewrite_query=False, use_vector=False) -> tuple[dict, list[int]]:
+def build_evidence_snapshot(entity_ids: list[int], question: str = "", case_ids=None, category="", *, rewrite_query=False, use_vector=False, confirmation=None) -> tuple[dict, list[int]]:
     unique_ids = list(dict.fromkeys(entity_ids))
     if len(unique_ids) > MAX_ASSISTANT_ENTITIES:
         raise ResearchAssistantError(f"最多只能选择 {MAX_ASSISTANT_ENTITIES} 个知识实体。")
@@ -110,7 +110,7 @@ def build_evidence_snapshot(entity_ids: list[int], question: str = "", case_ids=
             "sourceRecordId": relation.source_record_id,
         })
 
-    case_corpus = _case_retrieval_snapshot(question, case_ids, category, rewrite_query=rewrite_query, use_vector=use_vector)
+    case_corpus = _case_retrieval_snapshot(question, case_ids, category, rewrite_query=rewrite_query, use_vector=use_vector, confirmation=confirmation)
     return {
         "entities": entity_rows,
         "relations": relation_data,
@@ -330,10 +330,18 @@ def run_research_assistant(task: AnalysisTask) -> dict:
     }
     policy = (evidence.get("caseCorpus") or {}).get("matchPolicy") or {}
     if policy.get("mode") == "needs_clarification":
-        if policy.get("clarificationReason") == "unsupported_medication_filter":
+        if policy.get("clarification"):
+            result["uncertainties"] = ["先确认查找的是症状出现，还是原文明示没有该症状；本次未开始搜索医案。"]
+        elif policy.get("clarificationReason") == "conditional_query":
+            result["uncertainties"] = ["请明确症状、肯否和诊次。为避免忽略条件，本次未搜索医案。"]
+        elif policy.get("clarificationReason") == "unsupported_medication_filter":
             result["uncertainties"] = ["目前不能核验同诊或同方的用药条件，没有按症状单独返回结果。本次未调用模型。"]
         else:
             result["uncertainties"] = ["请明确同一次就诊需要同时出现的症状和医案范围。本次没有调用模型。"]
+        return result
+    if policy.get("mode") == "polarity_visit":
+        result["uncertainties"] = ["按原案明确的肯否记录核验，原文没提到不算没有。本次未调用模型。"] if evidence.get("cases") else [
+            "没有找到能同时核验全部条件的原案正文；原文未提及不算没有。本次未调用模型。"]
         return result
     if policy.get("mode") == "same_visit" and policy.get("sameSentence") is True:
         from .zhongjing import verified_excerpt, verified_visit_groups

@@ -591,18 +591,57 @@ class ResearchAssistantView(APIView):
             ResearchAssistantError,
             build_evidence_snapshot,
         )
-        if data["useModel"]:
+        from apps.case_rag.condition_confirmation import instruction
+
+        if data["useModel"] and instruction(data["question"], data["caseCategory"]) is None:
             from ..services.case_analysis import case_model_configuration
             if not case_model_configuration(for_assistant=True)["configured"]:
                 raise ValidationError({"model": "本机/内网模型尚未配置，取消模型选项后仍可检索参考医案。"})
 
+        choice = data.get("confirmationChoice")
+        origin = None
+        if choice is not None:
+            origin = AnalysisTask.objects.filter(
+                pk=data["confirmationTaskId"], owner=request.user,
+                task_type=AnalysisTask.TaskType.RESEARCH_ASSISTANT, status=AnalysisTask.Status.SUCCEEDED,
+            ).first()
+            error = {"confirmationChoice": "确认条件已失效。请重新提交原问题后再选择。"}
+            if origin is None:
+                raise ValidationError(error)
+            saved = origin.input_parameters or {}
+            prev = saved.get("evidenceSnapshot", {}).get("caseCorpus", {})
+            offer = (prev.get("matchPolicy") or {}).get("clarification")
+            if (not isinstance(offer, dict) or offer.get("version") != 1
+                    or any(saved.get(k, [] if k.endswith("Ids") else "") != data[k]
+                           for k in ("question", "caseCategory", "entityIds", "caseIds"))):
+                raise ValidationError(error)
+            from apps.case_rag.services import active_release
+
+            release = active_release()
+            if (not release or release.version != prev.get("version")
+                    or release.checksum_sha256 != prev.get("checksumSha256")):
+                raise ValidationError(error)
         try:
             evidence, source_release_ids = build_evidence_snapshot(
                 data["entityIds"], data["question"], data["caseIds"], data["caseCategory"],
-                rewrite_query=data["rewriteQuery"], use_vector=data["useVector"],
+                rewrite_query=data["rewriteQuery"], use_vector=data["useVector"], confirmation=choice,
             )
         except ResearchAssistantError as exc:
-            raise ValidationError({"entityIds": str(exc)}) from exc
+            raise ValidationError({"confirmationChoice" if choice else "entityIds": str(exc)}) from exc
+        corpus = evidence.get("caseCorpus") or {}
+        policy = corpus.get("matchPolicy") or {}
+        if origin is not None and (
+                not corpus.get("available") or corpus.get("version") != prev.get("version")
+                or corpus.get("checksumSha256") != prev.get("checksumSha256")
+                or policy.get("mode") != "polarity_visit"
+                or policy.get("requiredTerms") != [*offer.get("positiveTerms", []), offer.get("term")]
+                or policy.get("categories") != offer.get("categories")):
+            raise ValidationError(error)
+        # Local polarity work cannot inherit or trigger generation, rewrite, or vector search.
+        local_only = policy.get("mode") in {"needs_clarification", "polarity_visit"} and (
+            bool(policy.get("clarification")) or policy.get("mode") == "polarity_visit"
+            or policy.get("clarificationReason") == "conditional_query")
+        use_model = data["useModel"] and not local_only
 
         task = AnalysisTask.objects.create(
             owner=request.user,
@@ -617,12 +656,13 @@ class ResearchAssistantView(APIView):
                 "caseIds": data["caseIds"],
                 "caseCategory": data["caseCategory"],
                 "evidenceSnapshot": evidence,
-                "useModel": data["useModel"],
-                "modelConsentRecorded": data["useModel"] and data["confirmModelSharing"],
-                "queryRewriteRequested": data["rewriteQuery"],
-                **({"useVector": True} if data["useVector"] else {}),
-                "modelName": settings.CASE_MODEL_NAME if data["useModel"] else None,
-                "modelVersion": settings.CASE_MODEL_VERSION if data["useModel"] else None,
+                "useModel": use_model,
+                "modelConsentRecorded": use_model and data["confirmModelSharing"],
+                **({"confirmationTaskId": origin.pk, "confirmationChoice": choice} if origin is not None else {}),
+                "queryRewriteRequested": data["rewriteQuery"] and not local_only,
+                **({"useVector": True} if data["useVector"] and not local_only else {}),
+                "modelName": settings.CASE_MODEL_NAME if use_model else None,
+                "modelVersion": settings.CASE_MODEL_VERSION if use_model else None,
             },
         )
         task.source_releases.set(source_release_ids)

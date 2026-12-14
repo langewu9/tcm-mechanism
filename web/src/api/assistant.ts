@@ -2,6 +2,8 @@ import { apiRequest } from "./client";
 import type { AnalysisTask } from "./datasets";
 import type { ReferenceCase } from "./caseCorpus";
 
+export type SymptomPolarity = "present" | "absent";
+
 export type ResearchAssistantRequest = {
   question: string;
   entityIds: number[];
@@ -11,6 +13,8 @@ export type ResearchAssistantRequest = {
   confirmModelSharing: boolean;
   caseIds?: number[];
   caseCategory?: string;
+  confirmationTaskId?: number;
+  confirmationChoice?: SymptomPolarity;
 };
 
 export const createResearchAssistantTask = (data: ResearchAssistantRequest) =>
