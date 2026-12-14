@@ -36,7 +36,7 @@ type AssistantResult = {
   answer?: string;
   answerMode?: "verbatim";
   answerOrigin?: "direct" | "model" | "verified";
-  verificationReason?: "model_abstained" | "separate_passages" | "local_only";
+  verificationReason?: "model_abstained" | "separate_passages" | "local_only" | "same_sentence";
   quoteReferences?: string[];
   citations?: string[];
   uncertainties?: string[];
@@ -52,6 +52,7 @@ type AssistantResult = {
         version: 1;
         mode: "same_visit" | "keyword" | "needs_clarification";
         requiredTerms: string[];
+        sameSentence?: boolean;
         categories?: string[];
         candidateCount: number;
         excludedSelectedCount: number;
@@ -324,7 +325,7 @@ export function ResearchAssistantPage() {
   const selection = referenceSelection?.taskId === task?.id ? referenceSelection : null;
   const firstRef = result?.answerMode === "verbatim" ? result.quoteReferences?.[0] : undefined;
   const noQuote = result?.answerMode === "verbatim" && !direct && result.quoteReferences?.length === 0;
-  const answerTitle = verified ? "同诊原文 · 程序核验"
+  const answerTitle = verified ? (sameVisit?.sameSentence ? "同句原文 · 程序核验" : "同诊原文 · 程序核验")
     : noQuote ? "仲景 1.5B · 未选出引文"
     : direct ? "原案直接摘录"
     : result?.answerMode === "verbatim" ? "仲景 1.5B · 证据摘录" : "模型回答";
@@ -510,9 +511,9 @@ export function ResearchAssistantPage() {
                 {caseCorpus?.available && (needsClarification ? <p className="notice-info">
                   请核对医案范围，并明确需要同时出现的症状。例如：同一诊次同时出现“干咳”和“气短”。修改后重新检索。
                 </p> : sameVisit ? <>
-                  <h3 className="section-title-sm">同诊次同时满足 · {caseCorpus.matchedCount} 条</h3>
+                  <h3 className="section-title-sm">{sameVisit.sameSentence ? "同一句原文同时满足" : "同诊次同时满足"} · {caseCorpus.matchedCount} 条</h3>
                   <p className="section-help">
-                    <strong>同诊条件：{sameVisit.requiredTerms.join("、")}。</strong>
+                    <strong>{sameVisit.sameSentence ? "同句条件：" : "同诊条件："}{sameVisit.requiredTerms.join("、")}。</strong>
                     {searchedCategories && "范围：" + searchedCategories + "。"}
                     核验前候选 {sameVisit.candidateCount} 条。按原文保守筛选，排除否认、存疑及他人描述，可能漏检。
                     {sameVisit.excludedSelectedCount > 0 && "已排除不符合条件的手选医案 " + sameVisit.excludedSelectedCount + " 条。"}
@@ -587,7 +588,7 @@ export function ResearchAssistantPage() {
                     </button>
                   </li>)}
                 </ul> : !needsClarification && caseCorpus?.available !== false && <p className="section-help">
-                  {sameVisit ? "暂无足够原文依据确认同诊次同时满足全部条件。" : "没有找到参考医案，可以更换症状、证型或分类。"}
+                  {sameVisit ? (sameVisit.sameSentence ? "未找到同时包含全部条件的同一句原文。" : "暂无足够原文依据确认同诊次同时满足全部条件。") : "没有找到参考医案，可以更换症状、证型或分类。"}
                 </p>}
                 {showPager && <nav className="assistant-case-pager" aria-label="参考医案分页">
                   <button className="btn btn-secondary" type="button" aria-controls="assistant-case-list"

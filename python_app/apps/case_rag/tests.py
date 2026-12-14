@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.test import APITestCase
 from apps.case_rag.models import CaseCorpusDocument, RagCorpusRelease
-from apps.case_rag.services import CaseCorpusUnavailable, build_case_snapshot, query_terms
+from apps.case_rag.services import CaseCorpusUnavailable, assistant_case_page, build_case_snapshot, query_terms
 from apps.case_rag.management.commands.import_case_rag import _make_document
 from apps.case_rag.management.commands.extend_case_rag import make_general_document
 from django.core.management import call_command
@@ -356,6 +356,69 @@ class CaseCorpusTests(APITestCase):
                 self.assertEqual(snap["documents"][0]["matchEvidence"], [
                     {"term": term, "quote": "干咳，活动后气短"} for term in ("干咳", "气短")
                 ])
+
+    @patch("apps.core.services.research_assistant._validated_model_text")
+    @patch("apps.core.services.query_rewrite.rewrite_query_terms")
+    def test_sentence_lookup_only_uses_one_positive_literal_source_and_never_calls_model(self, rewrite, model):
+        good = [
+            self.make_document(f"sentence-{i}", category="fibrosis_test", text="主诉：干咳伴气短。")
+            for i in range(6)
+        ]
+        for i, text in enumerate((
+            "主诉：干咳。气短。", "主诉：干咳？气短。",
+            "主诉：干咳。\n主要症状体征：气短。",
+            "主诉：干咳，否认气短。",
+            "主诉：家属干咳伴气短。", "初诊：干咳。\n复诊：气短。",
+        )):
+            self.make_document(f"sentence-negative-{i}", category="fibrosis_test", text=text)
+        self.make_document("sentence-other-scope", category="stomach", text="主诉：干咳伴气短。")
+        query = "请核对肺纤维化医案，哪一条原句中同时出现了“干咳”和“气短”？"
+        evidence, _ = build_evidence_snapshot([], query, rewrite_query=True, use_vector=True)
+        self.assertIs(evidence["caseCorpus"]["matchPolicy"]["sameSentence"], True)
+        task = AnalysisTask(input_parameters={"question": query, "evidenceSnapshot": evidence, "useModel": True})
+        result = run_research_assistant(task)
+        self.assertEqual(result["answer"], "干咳伴气短")
+        self.assertEqual(result["verificationReason"], "same_sentence")
+        self.assertEqual(result["citations"], [evidence["cases"][0]["refId"]])
+        self.assertIsNone(result["model"])
+        p2 = assistant_case_page(task.input_parameters, 2)
+        self.assertEqual(p2["count"], 6)
+        records = evidence["cases"] + p2["results"]
+        self.assertEqual({row["id"] for row in records}, {doc.pk for doc in good})
+        self.assertTrue(all({p["quote"] for p in row["matchEvidence"]} == {"干咳伴气短"} for row in records))
+        rewrite.assert_not_called()
+        model.assert_not_called()
+
+    def test_same_sentence_rejects_synonyms_and_does_not_relax_same_visit(self):
+        self.make_document("split-sentence", text="主诉：咳嗽。\n主要症状体征：咯痰。")
+        self.make_document("alias-sentence", text="主诉：咳嗽伴咯痰。")
+        sentence = build_case_snapshot("肺系医案，同一句原文中同时包含“咳嗽”和“咳痰”", assistant=True)
+        self.assertIs(sentence["matchPolicy"]["sameSentence"], True)
+        self.assertEqual(sentence["matchedCount"], 0)
+        empty = AnalysisTask(input_parameters={
+            "question": "肺系医案，同一句原文中同时包含“咳嗽”和“咳痰”", "useModel": True,
+            "evidenceSnapshot": {"caseCorpus": sentence, "cases": []},
+        })
+        result = run_research_assistant(empty)
+        self.assertEqual(result["answer"], "")
+        self.assertIsNone(result["model"])
+        self.assertTrue(result["uncertainties"])
+        visit = build_case_snapshot("请核对肺系医案，同一诊次同时出现了“咳嗽”和“咳痰”", assistant=True)
+        self.assertEqual(visit["matchPolicy"]["mode"], "same_visit")
+        self.assertNotIn("sameSentence", visit["matchPolicy"])
+        self.assertEqual(visit["matchedCount"], 2)
+
+    def test_sentence_question_never_drops_extra_constraints(self):
+        for question in (
+            "肺纤维化同一句原文中同时包含“干咳”和“气短”。仅限复诊。",
+            "请核对肺纤维化医案，哪一条原句中同时出现了“干咳”或“气短”？",
+            "肺纤维化同一句原文中同时包含“干咳”和“气短”，另需胸痛",
+            "同一句原文中是不是干咳和气短",
+        ):
+            with self.subTest(question=question):
+                snap = build_case_snapshot(question, assistant=True)
+                self.assertEqual(snap["matchPolicy"]["mode"], "needs_clarification")
+                self.assertFalse(snap["documents"])
 
     def test_same_visit_phrasing_does_not_discard_other_conditions(self):
         for question in (

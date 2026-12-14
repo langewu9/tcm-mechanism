@@ -107,7 +107,8 @@ def verified_visit_groups(question: str, evidence: dict) -> list[list[tuple[str,
         rest = rest.replace(term, " ")
     for pattern in visit_matching.SCOPES.values():
         rest = re.sub(pattern, " ", rest)
-    if _LOOKUP.sub("", rest):
+    same_sentence = policy.get("sameSentence") is True
+    if not same_sentence and _LOOKUP.sub("", rest):
         return None
 
     records = evidence.get("cases", [])
@@ -120,13 +121,13 @@ def verified_visit_groups(question: str, evidence: dict) -> list[list[tuple[str,
             continue
         # Never reconstruct from derived fields or splice passages across visits.
         # Recheck the saved proof against the exact excerpt the reader can open.
-        proof = visit_matching.verify(text, {"诊次": record.get("visitStage")}, terms)
+        proof = visit_matching.verify(text, {"诊次": record.get("visitStage")}, terms, same_sentence=same_sentence)
         if not proof or proof != record.get("matchEvidence"):
             continue
         passages = list(dict.fromkeys(item["quote"] for item in proof))
         lines = list(_lines(record, None))
         if any(not any(q in line for line in lines)
-               or sum((row.get("originalExcerpt") or "").count(q) for row in records) != 1
+               or (not same_sentence and sum((row.get("originalExcerpt") or "").count(q) for row in records) != 1)
                for q in passages):
             continue
         groups.append([(q, ref) for q in passages])

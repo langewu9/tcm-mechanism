@@ -5,6 +5,7 @@ import json
 import re
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 from dataset import TERMS, UNSURE, load_cases
 from protocol import read_rows, setup_project
@@ -51,10 +52,16 @@ def connect(snapshot):
 
 def retrieve(question):
     from apps.case_rag.services import ASSISTANT_PAGE_SIZE, assistant_case_page
-    from apps.core.services.research_assistant import build_evidence_snapshot
+    from apps.core.services.research_assistant import build_evidence_snapshot, run_research_assistant
     evidence, _ = build_evidence_snapshot([], question, rewrite_query=False, use_vector=False)
     params = {"evidenceSnapshot": evidence, "question": question}
     corpus = evidence["caseCorpus"]
+    program_answer = None
+    if corpus["matchPolicy"].get("sameSentence") is True:
+        result = run_research_assistant(SimpleNamespace(input_parameters={**params, "useModel": True}))
+        if result["model"] is not None:
+            raise ValueError("Explicit same-sentence requests must not call a model")
+        program_answer = result["answer"], result["citations"]
     count = corpus["browsableCount"]
     rows = list(evidence["cases"])
     if ASSISTANT_PAGE_SIZE != 4 or len(rows) != min(4, count):
@@ -65,7 +72,7 @@ def retrieve(question):
         rows.extend(assistant_case_page(params, page)["results"])
     if len(rows) != min(count, 12) or len(set(row["id"] for row in rows)) != len(rows):
         raise ValueError("Unexpected pagination")
-    return corpus["matchPolicy"]["mode"], rows[:10]
+    return corpus["matchPolicy"]["mode"], rows[:10], program_answer
 
 
 def sentences(text):
@@ -108,7 +115,21 @@ def evaluate(snapshot, folder):
             report["parser_only"].setdefault(name, Counter())[mode] += 1
         for name, query in probes.items():
             stats = report["probes"].setdefault(name, Counter())
-            mode, rows = retrieve(query)
+            mode, rows, program = retrieve(query)
+            if program is not None:
+                answer, refs = program
+                stats["program_verified_answer"] += bool(answer)
+                if answer:
+                    linked = [row for row in rows[:4] if row["refId"] in refs]
+                    if (len(linked) != 1 or len(refs) != 1 or answer not in linked[0]["originalExcerpt"]
+                            or answer not in raw[linked[0]["id"]] or a not in answer or b not in answer):
+                        raise ValueError("Program answer does not round-trip to one original source")
+                elif refs:
+                    raise ValueError("No-answer queries cannot have citations")
+                if any(len({item["quote"] for item in row["matchEvidence"]}) != 1
+                       or any(a not in item["quote"] or b not in item["quote"] for item in row["matchEvidence"])
+                       for row in rows):
+                    raise ValueError("A same-sentence result does not prove every literal term")
             stats[mode] += 1
             if any(row["id"] not in originals for row in rows):
                 raise ValueError("Retrieved a record outside the PF subset")

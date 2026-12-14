@@ -525,6 +525,16 @@ const flush=async(h,beforeEffects)=>{for(let i=0;i<10;i++)await Promise.resolve(
   assert.equal(marks[0].tabIndex,-1);
   assert.match(text(h.value),/同一诊次的条件分散/);
   assert.doesNotMatch(text(h.value),/仲景未选出引文/);h.cleanup();
+  const sameSentence=makeTask(121,9);
+  Object.assign(sameSentence.result.evidence.caseCorpus,{matchedCount:9,matchPolicy:{...strictPolicy,sameSentence:true}});
+  sameSentence.result.answerOrigin='verified';
+  sameSentence.result.verificationReason='same_sentence';
+  await openCaseTask(sameSentence);
+  assert.match(text(h.value),/同一句原文同时满足 · 9 条/);
+  assert.match(text(h.value),/同句条件：咳嗽、咳痰/);
+  assert.match(text(h.value),/同句原文 · 程序核验/);
+  button(h,'查看出处 · 合成医案2').props.onClick();h.render();
+  assert.equal(detail().props.highlightQuote,'原文2。');h.cleanup();
   const declined=makeTask(120,9);
   Object.assign(declined.result,{answer:'证据不足',quoteReferences:[],citations:[],answerMode:'verbatim',answerOrigin:'model'});
   await openCaseTask(declined);

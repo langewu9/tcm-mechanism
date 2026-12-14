@@ -332,6 +332,16 @@ def run_research_assistant(task: AnalysisTask) -> dict:
     if policy.get("mode") == "needs_clarification":
         result["uncertainties"] = ["请明确同一次就诊需要同时出现的症状和医案范围。本次没有调用模型。"]
         return result
+    if policy.get("mode") == "same_visit" and policy.get("sameSentence") is True:
+        from .zhongjing import verified_excerpt, verified_visit_groups
+
+        groups = verified_visit_groups(question, evidence)
+        if groups:
+            result.update(verified_excerpt(groups[0], "same_sentence"))
+            result["source"] = "verified_local_case_excerpt"
+        else:
+            result["uncertainties"] = ["未找到可逐字定位、同时包含全部词项的原句。本次没有调用模型。"]
+        return result
     if policy.get("mode") == "same_visit" and not evidence.get("cases"):
         result["uncertainties"] = ["未能从原文核实所有同诊条件。本次没有调用模型。"]
         return result

@@ -37,10 +37,17 @@ _SUFFIX = re.compile(
 )
 _AFTER_TERMS = re.compile(rf"(?:在{_SAME}(?:同时)?出现|同时出现|都有)$")
 _INTRO = re.compile(
-    r"^(?:请问?|帮我|查询|寻找|检索|查找|找出|筛选|搜索|[查找](?:一?下)?|其中|主诉为?|临床表现为?|有|存在|出现|表现为|见|"
+    r"^(?:请问?|帮我|查询|寻找|检索|查找|找出|筛选|搜索|[查找](?:一?下)?|其中|主诉为?|临床表现为?|有|存在|出现了?|表现为|见|"
     rf"从|摘录|列出|哪些(?:诊次)?|{_SAME}|同时|伴有|提到|记录|包含|症状|具有|具备|"
     r"患者|病人|参考|相关|疾病|医案|病例|病案|中|里|的|在|[，,：:\s])+"
 )
+# An explicit sentence constraint is stronger than co-occurrence in a visit.
+_SENTENCE_MARKER = r"(?:哪(?:一)?条原句|同一(?:条原句|句(?:原文)?))"
+_SENTENCE_HEAD = re.compile(
+    rf"^(?:请\s*)?(?:核对|检索|查找|找出|找|查询)?[\s，,:：]*(?:医案|病例|病案)?[\s，,:：]*"
+    rf"{_SENTENCE_MARKER}(?:中|里|内)?\s*同时(?:出现|记录|包含|提到)了?\s*"
+)
+_LEADING_CHECK = re.compile(r"^请\s*核对\s*(?=[^，。！？\n]{0,30}[，,]\s*同(?:一|诊次))")
 _PAIR = re.compile(r"[既又]有?\s*([^既又，,\s]+)\s*[，,]?\s*又有?\s*([^既又，,\s]+)")
 _LIST = re.compile(r"\s*(?:并?伴(?:有|随)?|以及|和|与|及|、|，|,)\s*|\s+")
 _NON_SYMPTOM = re.compile(r"病名|症状|证型|证候|方药|方剂|处方|治法|证据|原文|病案|病例|医案|记录|药物|依据")
@@ -56,18 +63,19 @@ def plan(question, category, inferred):
     policy = {"version": VERSION, "mode": "keyword", "requiredTerms": [],
               "candidateCount": 0, "excludedSelectedCount": 0}
     # “有没有” asks for presence. “其中一诊” is an example, not 初诊.
-    request = question.replace("有没有", "有").replace("其中一诊", "其中一条")
+    request = question.strip().replace("有没有", "有").replace("其中一诊", "其中一条")
     clause = _DISPLAY.split(request, 1)[0].strip()
     quoted = list(_QUOTED.finditer(clause))
     explicit = _REQUEST.search(clause)
+    wants_sentence = bool(re.search(_SENTENCE_MARKER, _QUOTED.sub("", clause)))
     if re.search(r"常伴|伴(?:有|随)?(?:哪些|什么|何种|哪种)|同时(?:展示|列出|查看|整理)", clause):
         return policy
-    if not explicit and (len(quoted) < 2 or "或" in clause):
+    if not wants_sentence and not explicit and (len(quoted) < 2 or "或" in clause):
         return policy
     # A request to display several fields is not a symptom condition.
-    if not explicit and _NON_SYMPTOM.search("".join(match[0] for match in quoted)):
+    if not wants_sentence and not explicit and _NON_SYMPTOM.search("".join(match[0] for match in quoted)):
         return policy
-    if (explicit and not quoted and "伴" not in clause
+    if (not wants_sentence and explicit and not quoted and "伴" not in clause
             and _NON_SYMPTOM.search(clause[explicit.end():].split("的")[0])):
         return policy
 
@@ -93,7 +101,15 @@ def plan(question, category, inferred):
     for pattern in SCOPES.values():
         condition = re.sub(pattern, "", condition)
     condition = _AFTER_TERMS.sub("", _SUFFIX.sub("", condition.strip()))
-    condition = _INTRO.sub("", condition).strip()
+    if wants_sentence:
+        # Do not silently downgrade unsupported sentence questions to same-visit.
+        # A trailing instruction might introduce another substantive condition.
+        head = _SENTENCE_HEAD.match(condition)
+        if not head or request.strip()[len(clause):].strip("。？！?! \t\r\n"):
+            return policy
+        condition = condition[head.end():].strip()
+    else:
+        condition = _INTRO.sub("", _LEADING_CHECK.sub("", condition)).strip()
     pair = _PAIR.fullmatch(condition)
     if pair:
         items = pair.groups()
@@ -114,6 +130,8 @@ def plan(question, category, inferred):
     if not 2 <= len(words) <= 6 or any(a in b for a in words for b in words if a != b):
         return policy
     policy.update(mode="same_visit", requiredTerms=words, categories=scopes)
+    if wants_sentence:
+        policy["sameSentence"] = True
     return policy
 
 
@@ -161,13 +179,16 @@ def _source_label(label):
     return clean if clean in _CURRENT_FIELDS else label
 
 
-def _source_units(text, fields):
+def _source_units(text, fields, same_sentence=False):
     """Yield only source-backed current symptoms, never join separate prose visits."""
+    separators = r"[。；;！!？?]" if same_sentence else r"[。；;！!]"
     if not text.strip():
-        # Some structured-only sheets have no 原始医案文本 column.
-        for key, value in fields.items():
-            if key in _CURRENT_FIELDS and isinstance(value, str) and value.strip():
-                yield value.strip(), key
+        # Structured-only sheets can support the existing same-visit view,
+        # but cannot provide a clickable original quotation for same-sentence.
+        if not same_sentence:
+            for key, value in fields.items():
+                if key in _CURRENT_FIELDS and isinstance(value, str) and value.strip():
+                    yield value.strip(), key
         return
     for line in _BREAK.split(text):
         match = _HEAD.match(line)
@@ -175,12 +196,12 @@ def _source_units(text, fields):
         if key and key not in _CURRENT_FIELDS | _NARRATIVE_FIELDS and not _VISIT.fullmatch(key):
             continue
         content = line[match.end():] if match else line
-        for sentence in re.split(r"[。；;！!]", content):
+        for sentence in re.split(separators, content):
             if sentence.strip():
                 yield sentence.strip(), key
 
 
-def verify(text, fields, required):
+def verify(text, fields, required, *, same_sentence=False):
     """Return short, verbatim, positive source spans or abstain for the record."""
     fields = fields if isinstance(fields, dict) else {}
     stage = str(fields.get("诊次") or "").strip()
@@ -189,11 +210,12 @@ def verify(text, fields, required):
     visits = _VISIT.findall(text)
     if len(visits) > 1 or (stage and visits and stage != visits[0]) or _MIXED.search(text):
         return None
+    words = {term: (term,) if same_sentence else variants(term) for term in required}
     labelled = set()
     attributed = {}
     standalone = []
-    for sentence, key in _source_units(text, fields):
-        if not any(word in sentence for term in required for word in variants(term)):
+    for sentence, key in _source_units(text, fields, same_sentence):
+        if not any(word in sentence for term in required for word in words[term]):
             continue
         if (_MIXED.search(sentence) or _OTHER.search(sentence) or (not text.strip() and _VISIT.search(sentence))
                 or re.search(r"上述|以上|均否认|均无", sentence)):
@@ -208,7 +230,7 @@ def verify(text, fields, required):
         pieces = re.split(r"(?=[，,](?:否认|无|未见|不伴|没有|疑似|既往))", sentence)
         hits = {}
         for piece in pieces:
-            present = [term for term in required if any(word in piece for word in variants(term))]
+            present = [term for term in required if any(word in piece for word in words[term])]
             if not present:
                 continue
             if _UNSUPPORTED.search(piece) or len(piece) > _MAX_QUOTE:
@@ -218,7 +240,14 @@ def verify(text, fields, required):
                 if key and not text.strip():
                     source["sourceField"] = key
                 hits.setdefault(term, source)
-        if key in _CURRENT_FIELDS or stage:
+        if same_sentence:
+            if (key in _CURRENT_FIELDS | _NARRATIVE_FIELDS or stage or _PATIENT.search(sentence)
+                    or _VISIT.fullmatch(key)):
+                # Only a single positive, literal source fragment may prove all terms.
+                if (len(sentence) <= _MAX_QUOTE and len(hits) == len(required)
+                        and len({item["quote"] for item in hits.values()}) == 1):
+                    standalone.append({term: {"term": term, "quote": sentence} for term in required})
+        elif key in _CURRENT_FIELDS or stage:
             attributed.update(hits)
         elif (_PATIENT.search(sentence) or _VISIT.fullmatch(key)
               or not _CONNECTORS.sub("", re.sub("|".join(word for t in required for word in variants(t)), "", sentence))):

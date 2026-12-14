@@ -333,7 +333,8 @@ def _verified_window(release, policy, selected_ids, page=1, pinned=()):
     """Scan ranked eligible rows once, retaining only the requested window and up to four pins."""
     required = policy.get("requiredTerms")
     categories = policy.get("categories")
-    if (not isinstance(required, list) or not 2 <= len(required) <= 6
+    same_sentence = policy.get("sameSentence", False)
+    if (type(same_sentence) is not bool or not isinstance(required, list) or not 2 <= len(required) <= 6
             or not all(isinstance(t, str) and re.fullmatch(r"[\u3400-\u9fff]{2,10}", t) for t in required)
             or not isinstance(categories, list)
             or not all(isinstance(key, str) and key in CATEGORIES for key in categories)):
@@ -344,7 +345,7 @@ def _verified_window(release, policy, selected_ids, page=1, pinned=()):
     terms = []
     for term in required:
         condition = Q()
-        for word in visit_matching.variants(term):
+        for word in ((term,) if same_sentence else visit_matching.variants(term)):
             condition |= Q(original_text__icontains=word) | Q(search_text__icontains=word)
             terms.append(word)
         query = query.filter(condition)
@@ -357,7 +358,7 @@ def _verified_window(release, policy, selected_ids, page=1, pinned=()):
     rows = query.values_list("pk", "original_text", "structured_data")
     for pk, text, fields in rows.iterator(chunk_size=100):
         candidates += 1
-        proof = visit_matching.verify(text, fields, required)
+        proof = visit_matching.verify(text, fields, required, same_sentence=same_sentence)
         if not proof:
             continue
         matched += 1
