@@ -6,6 +6,7 @@ candidates; a mention must survive the checks in its own source context.
 import re
 
 VERSION = 1
+SOURCE_GUARD = 1
 # Specific aliases only. A generic cough, a sputum colour, or a diagnosis
 # does not imply expectoration. Matched quotations always retain the wording.
 ALIASES = {
@@ -21,14 +22,14 @@ SCOPES = {
     "pharyngitis": r"咽喉病|咽炎",
     "general": r"综合医案",
 }
-_SAME = r"同(?:一(?:次(?:就诊)?|就诊)|一?诊次)"
+_SAME = r"同(?:一(?:次(?:就诊|看病|门诊)?|就诊|回(?:看病|就诊)|趟(?:看病|就诊))|一?诊次)"
 _REQUEST = re.compile(
     rf"{_SAME}|同时(?:出现|提到|记录|具有|存在|伴有?|有|包含|见|具备)|"
     r"并?伴(?:有|随)?|[既又](?=[^又]{2,16}又)|都有(?=的)|有(?=[^，。！？]{2,10}[和与、][^，。！？]{2,10}的)"
 )
 _QUOTED = re.compile(r'“[^“”\n]+”|"[^"\n]+"|「[^「」\n]+」|『[^『』\n]+』')
 _DISPLAY = re.compile(
-    r"[。！？；;?!\n]|(?:[，,]\s*(?:请|并|再|同时)?|并请?)(?:分别)?"
+    r"[。！？；;?!\n]|[，,]\s*(?:只看|只要|仅看)\s*(?=原文|原句|证据|出处|引文)|(?:[，,]\s*(?:请|并|再|同时)?|并请?)(?:分别)?"
     r"(?:查看|核对|展示|列出|给出|摘录|注明|显示|提供|返回|分析|整理)(?!\s*(?:同时|同一|同诊|既))"
 )
 _SUFFIX = re.compile(
@@ -38,17 +39,36 @@ _SUFFIX = re.compile(
 _AFTER_TERMS = re.compile(rf"(?:在{_SAME}(?:同时)?出现|同时出现|都有)$")
 _INTRO = re.compile(
     r"^(?:请问?|帮我|查询|寻找|检索|查找|找出|筛选|搜索|[查找](?:一?下)?|其中|主诉为?|临床表现为?|有|存在|出现了?|表现为|见|"
-    rf"从|摘录|列出|哪些(?:诊次)?|{_SAME}|同时|伴有|提到|记录|包含|症状|具有|具备|"
+    rf"从|摘录|列出|哪些(?:诊次)?|一(?:回|次)(?:看病|就诊)(?:时)?|{_SAME}|同时|伴有|提到|记录|包含|症状|具有|具备|"
     r"患者|病人|参考|相关|疾病|医案|病例|病案|中|里|的|在|[，,：:\s])+"
 )
 # An explicit sentence constraint is stronger than co-occurrence in a visit.
-_SENTENCE_MARKER = r"(?:哪(?:一)?条原句|同一(?:条原句|句(?:原文)?))"
-_SENTENCE_HEAD = re.compile(
-    rf"^(?:请\s*)?(?:核对|检索|查找|找出|找|查询)?[\s，,:：]*(?:医案|病例|病案)?[\s，,:：]*"
-    rf"{_SENTENCE_MARKER}(?:中|里|内)?\s*同时(?:出现|记录|包含|提到)了?\s*"
+_SENTENCE_MARKER = r"(?:哪(?:一)?(?:条原句|句原文)|同一(?:条原句|句(?:原文)?))"
+_SENTENCE_PREFIX = r"(?:请\s*)?(?:帮我\s*)?(?:核对|检索|查询|查找|找出|找(?:一?下)?)?"
+_SENTENCE_JOIN = re.compile(
+    rf"^\s*(?:在)?\s*{_SENTENCE_PREFIX}\s*(?:医案(?:中|里)?|病例(?:中|里)?|病案(?:中|里)?)?"
+    rf"[\s，,:：]*{_SENTENCE_PREFIX}\s*[\s，,:：]*"
+)
+_SENTENCE_FORWARD = re.compile(
+    rf"^{_SENTENCE_MARKER}(?:中|里|内)?\s*(?:同时)?(?:出现|记录|包含|提到|写有)了?\s*"
+)
+_SENTENCE_REVERSE = re.compile(
+    r"^(?:哪(?:一)?(?:条原句|句原文)(?:中|里)?把\s*(?P<front>.+?)\s*(?:写|放)在一起|"
+    r"(?P<back>.+?)\s*(?:写在|出现在)同一句(?:原文)?(?:里|中|内)(?:的原文|的句子)?)$"
+)
+# The first clause may ask to display other fields. It is unsafe to discard
+# later clauses that actually add a filter, e.g. a positive drug condition.
+_MEDICATION_FILTER = re.compile(
+    r"同一(?:张)?处方|哪(?:一)?条处方原文|"
+    r"(?:处方|方剂|方药|药物)(?:中|里|内)?\s*(?:还|也|需|须|都|同时)?(?:包含|含|用|加|有|开|配)"
+    r"(?!\s*(?:哪些|什么|何种))|(?:用过|加用|用了|服用过)(?!\s*(?:哪些|什么|何种))"
+)
+_TAIL_CONDITION = re.compile(
+    r"只(?:选|找|要|看)(?!\s*(?:原文|原句|证据|出处|引文))|条件(?:为|是)|前提(?:为|是)|"
+    r"第[一二三四五六七八九十\d]+(?:次就)?诊"
 )
 _LEADING_CHECK = re.compile(r"^请\s*核对\s*(?=[^，。！？\n]{0,30}[，,]\s*同(?:一|诊次))")
-_PAIR = re.compile(r"[既又]有?\s*([^既又，,\s]+)\s*[，,]?\s*又有?\s*([^既又，,\s]+)")
+_PAIR = re.compile(r"[既又](?:说有?|提到|出现了?|有)?\s*([^既又，,\s]+)\s*[，,]?\s*又(?:说有?|提到|出现了?|有)?\s*([^既又，,\s]+)")
 _LIST = re.compile(r"\s*(?:并?伴(?:有|随)?|以及|和|与|及|、|，|,)\s*|\s+")
 _NON_SYMPTOM = re.compile(r"病名|症状|证型|证候|方药|方剂|处方|治法|证据|原文|病案|病例|医案|记录|药物|依据")
 _UNCLEAR = re.compile(
@@ -80,8 +100,13 @@ def plan(question, category, inferred):
         return policy
 
     policy["mode"] = "needs_clarification"
+    # Do not interpret drug names or compound treatment predicates as symptom terms.
+    # “查看方药原文依据” is a display request, not a prescription filter.
+    if _MEDICATION_FILTER.search(request):
+        policy["clarificationReason"] = "unsupported_medication_filter"
+        return policy
     # A second sentence may further restrict the search, e.g. “仅限复诊”.
-    if _UNCLEAR.search(request) or re.search(r"或|分别", clause):
+    if _UNCLEAR.search(request) or re.search(r"或|分别", clause) or _TAIL_CONDITION.search(request[len(clause):]):
         return policy
     scopes = [key for key, pattern in SCOPES.items() if re.search(pattern, clause)]
     if len(scopes) > 1:
@@ -101,13 +126,21 @@ def plan(question, category, inferred):
     for pattern in SCOPES.values():
         condition = re.sub(pattern, "", condition)
     condition = _AFTER_TERMS.sub("", _SUFFIX.sub("", condition.strip()))
+    condition = re.sub(r'(?<=[”」』"])\s*(?:的|吗|呢)$', "", condition)
     if wants_sentence:
         # Do not silently downgrade unsupported sentence questions to same-visit.
         # A trailing instruction might introduce another substantive condition.
-        head = _SENTENCE_HEAD.match(condition)
-        if not head or request.strip()[len(clause):].strip("。？！?! \t\r\n"):
+        if request[len(clause):].strip("。？！?! \t\r\n"):
             return policy
-        condition = condition[head.end():].strip()
+        content = _SENTENCE_JOIN.sub("", condition, count=1)
+        forward = _SENTENCE_FORWARD.match(content)
+        reverse = _SENTENCE_REVERSE.fullmatch(content) if not forward else None
+        if forward:
+            condition = content[forward.end():].strip()
+        elif reverse:
+            condition = (reverse["front"] or reverse["back"]).strip()
+        else:
+            return policy
     else:
         condition = _INTRO.sub("", _LEADING_CHECK.sub("", condition)).strip()
     pair = _PAIR.fullmatch(condition)
@@ -118,7 +151,7 @@ def plan(question, category, inferred):
     elif "既" in condition or "又" in condition:
         return policy
     else:
-        items = _LIST.split(condition)
+        items = _LIST.split(re.sub(r'(?<=[”」』"])\s*(?:跟|且|及)\s*(?=[“「『"])', "和", condition))
     words = []
     for item in items:
         token = item[1:-1].strip() if _QUOTED.fullmatch(item) else item
@@ -129,7 +162,7 @@ def plan(question, category, inferred):
     words = list(dict.fromkeys(words))
     if not 2 <= len(words) <= 6 or any(a in b for a in words for b in words if a != b):
         return policy
-    policy.update(mode="same_visit", requiredTerms=words, categories=scopes)
+    policy.update(mode="same_visit", requiredTerms=words, categories=scopes, sourceGuard=SOURCE_GUARD)
     if wants_sentence:
         policy["sameSentence"] = True
     return policy
@@ -161,6 +194,10 @@ _BREAK = re.compile(r"[\r\n]+|[，,。；;](?=\s*(?:【|[^，,。；;：:\r\n]{1
 _PATIENT = re.compile(r"患者|病人|患儿|自诉|主诉|现症|刻下|本次就诊|入院时|就诊时|今诉|现有")
 _CONNECTORS = re.compile(r"(?:并?伴(?:有|随)?|以及|和|与|及|有|见|出现|反复|持续|活动后|[一二三四五六七八九十\d]+(?:天|周|个?月|年)|[，,、\s])+")
 _MAX_QUOTE = 160
+# New tasks use this guard. Saved tasks keep the original evidence and paging rules.
+_RECENCY = re.compile(r"上回|上一回|上趟|前一回|上一次|前一次|上一趟|隔(?:日|天|周)|"
+                      r"[两俩半数几\d一二三四五六七八九十]+(?:个)?(?:天|日|周|月)(?:前|后)")
+_OTHER_SUBJECT = re.compile(r"病友|同病房|陪同者|隔壁病人|同伴|照护者|护理员")
 
 
 _DOMAIN_HEADER = re.compile(
@@ -201,7 +238,7 @@ def _source_units(text, fields, same_sentence=False):
                 yield sentence.strip(), key
 
 
-def verify(text, fields, required, *, same_sentence=False):
+def verify(text, fields, required, *, same_sentence=False, source_guard=0):
     """Return short, verbatim, positive source spans or abstain for the record."""
     fields = fields if isinstance(fields, dict) else {}
     stage = str(fields.get("诊次") or "").strip()
@@ -218,6 +255,7 @@ def verify(text, fields, required, *, same_sentence=False):
         if not any(word in sentence for term in required for word in words[term]):
             continue
         if (_MIXED.search(sentence) or _OTHER.search(sentence) or (not text.strip() and _VISIT.search(sentence))
+                or (source_guard == SOURCE_GUARD and (_RECENCY.search(sentence) or _OTHER_SUBJECT.search(sentence)))
                 or re.search(r"上述|以上|均否认|均无", sentence)):
             return None
         if key and key in labelled and not stage:

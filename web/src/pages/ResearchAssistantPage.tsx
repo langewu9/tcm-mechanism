@@ -53,6 +53,7 @@ type AssistantResult = {
         mode: "same_visit" | "keyword" | "needs_clarification";
         requiredTerms: string[];
         sameSentence?: boolean;
+        clarificationReason?: "unsupported_medication_filter";
         categories?: string[];
         candidateCount: number;
         excludedSelectedCount: number;
@@ -509,7 +510,9 @@ export function ResearchAssistantPage() {
               <div className="assistant-review-summary">
                 {activeRecord && <h3 className="section-title-sm" ref={answerHeading} tabIndex={-1}>回答与证据</h3>}
                 {caseCorpus?.available && (needsClarification ? <p className="notice-info">
-                  请核对医案范围，并明确需要同时出现的症状。例如：同一诊次同时出现“干咳”和“气短”。修改后重新检索。
+                  {policy?.clarificationReason === "unsupported_medication_filter"
+                    ? "暂不支持核验同诊或同方的用药条件，未按症状单独返回结果。"
+                    : "请核对医案范围，并明确需要同时出现的症状。例如：同一诊次同时出现“干咳”和“气短”。修改后重新检索。"}
                 </p> : sameVisit ? <>
                   <h3 className="section-title-sm">{sameVisit.sameSentence ? "同一句原文同时满足" : "同诊次同时满足"} · {caseCorpus.matchedCount} 条</h3>
                   <p className="section-help">

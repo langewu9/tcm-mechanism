@@ -334,7 +334,10 @@ def _verified_window(release, policy, selected_ids, page=1, pinned=()):
     required = policy.get("requiredTerms")
     categories = policy.get("categories")
     same_sentence = policy.get("sameSentence", False)
-    if (type(same_sentence) is not bool or not isinstance(required, list) or not 2 <= len(required) <= 6
+    source_guard = policy.get("sourceGuard", 0)
+    if (type(same_sentence) is not bool or type(source_guard) is not int
+            or source_guard not in {0, visit_matching.SOURCE_GUARD}
+            or not isinstance(required, list) or not 2 <= len(required) <= 6
             or not all(isinstance(t, str) and re.fullmatch(r"[\u3400-\u9fff]{2,10}", t) for t in required)
             or not isinstance(categories, list)
             or not all(isinstance(key, str) and key in CATEGORIES for key in categories)):
@@ -358,7 +361,7 @@ def _verified_window(release, policy, selected_ids, page=1, pinned=()):
     rows = query.values_list("pk", "original_text", "structured_data")
     for pk, text, fields in rows.iterator(chunk_size=100):
         candidates += 1
-        proof = visit_matching.verify(text, fields, required, same_sentence=same_sentence)
+        proof = visit_matching.verify(text, fields, required, same_sentence=same_sentence, source_guard=source_guard)
         if not proof:
             continue
         matched += 1

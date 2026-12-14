@@ -330,7 +330,10 @@ def run_research_assistant(task: AnalysisTask) -> dict:
     }
     policy = (evidence.get("caseCorpus") or {}).get("matchPolicy") or {}
     if policy.get("mode") == "needs_clarification":
-        result["uncertainties"] = ["请明确同一次就诊需要同时出现的症状和医案范围。本次没有调用模型。"]
+        if policy.get("clarificationReason") == "unsupported_medication_filter":
+            result["uncertainties"] = ["目前不能核验同诊或同方的用药条件，没有按症状单独返回结果。本次未调用模型。"]
+        else:
+            result["uncertainties"] = ["请明确同一次就诊需要同时出现的症状和医案范围。本次没有调用模型。"]
         return result
     if policy.get("mode") == "same_visit" and policy.get("sameSentence") is True:
         from .zhongjing import verified_excerpt, verified_visit_groups

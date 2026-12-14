@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.test import APITestCase
 from apps.case_rag.models import CaseCorpusDocument, RagCorpusRelease
+from apps.case_rag import visit_matching
 from apps.case_rag.services import CaseCorpusUnavailable, assistant_case_page, build_case_snapshot, query_terms
 from apps.case_rag.management.commands.import_case_rag import _make_document
 from apps.case_rag.management.commands.extend_case_rag import make_general_document
@@ -419,6 +420,79 @@ class CaseCorpusTests(APITestCase):
                 snap = build_case_snapshot(question, assistant=True)
                 self.assertEqual(snap["matchPolicy"]["mode"], "needs_clarification")
                 self.assertFalse(snap["documents"])
+
+    def test_plain_language_structural_variations_keep_the_same_conditions(self):
+        for category, label, a, b in (
+            ("stroke", "脑卒中", "头晕", "乏力"), ("stomach", "脾胃系", "反酸", "腹胀"),
+            ("pharyngitis", "咽炎", "咽干", "声嘶"), ("general", "综合医案", "耳鸣", "头晕"),
+        ):
+            for sentence, question in (
+                (False, f"{label}里有没有一回看病既说“{a}”又说“{b}”的？"),
+                (False, f"{label}医案，同一次门诊“{a}”且“{b}”的有哪些？"),
+                (True, f"帮我核对{label}医案，同一句原文里同时记录“{a}”与“{b}”。"),
+                (True, f"在{label}医案里找一下，“{a}”跟“{b}”写在同一句里的原文。"),
+                (True, f"{label}医案，哪句原文把“{a}”和“{b}”写在一起？"),
+            ):
+                with self.subTest(question=question):
+                    policy = visit_matching.plan(question, "", None)
+                    self.assertEqual(policy["mode"], "same_visit")
+                    self.assertEqual(bool(policy.get("sameSentence")), sentence)
+                    self.assertEqual(policy["requiredTerms"], [a, b])
+                    self.assertEqual(policy["categories"], [category])
+
+    @patch("apps.core.services.research_assistant._validated_model_text")
+    def test_unsupported_medication_filter_is_not_dropped_or_treated_as_a_symptom(self, model):
+        self.make_document("drug-demonstration", text="主诉：咳嗽伴咳痰。\\n处方：陈皮。")
+        scope = "肺系医案，同一诊次同时出现“咳嗽”和“咳痰”"
+        for question in (
+            scope + "，请查看出处。处方含黄芪。",
+            scope + "，请查看出处。只选用过陈皮的记录。",
+            scope + "，以用过陈皮为前提。",
+            "肺系医案，同一张处方同时有“陈皮”和“麦冬”。",
+            "肺系医案，哪条处方原文中同时写了“陈皮”和“麦冬”？",
+        ):
+            with self.subTest(question=question):
+                task, _ = self._assistant_page_task(question)
+                evidence = task.input_parameters["evidenceSnapshot"]
+                policy = evidence["caseCorpus"]["matchPolicy"]
+                self.assertEqual(policy["mode"], "needs_clarification")
+                self.assertEqual(policy["clarificationReason"], "unsupported_medication_filter")
+                self.assertFalse(evidence["cases"])
+                self.assertIn("不能核验", run_research_assistant(task)["uncertainties"][0])
+        for suffix in ("，只看原文依据。", "，查看症状、证型与方药原文依据。"):
+            result = build_case_snapshot(scope + suffix, assistant=True)
+            self.assertEqual(result["matchedCount"], 1)
+        model.assert_not_called()
+
+    def test_new_source_guard_excludes_other_people_and_temporal_mentions_only_in_new_tasks(self):
+        phrases = (
+            "主诉：两天前有咳嗽，今日气短。", "主诉：干咳，两天后气短。",
+            "主诉：病友干咳，患者气短。", "主诉：上回干咳，这次气短。",
+        )
+        paired = ["干咳", "气短"]
+        for index, text in enumerate(phrases):
+            with self.subTest(text=text):
+                terms = ["咳嗽", "气短"] if index == 0 else paired
+                self.assertTrue(visit_matching.verify(text, {}, terms))
+                self.assertFalse(visit_matching.verify(text, {}, terms, source_guard=1))
+                self.assertFalse(visit_matching.verify(text, {}, terms, same_sentence=True, source_guard=1))
+
+        for i in range(6):
+            self.make_document(f"guard-{i}", text="主诉：干咳、气短。" if i < 5 else phrases[-1])
+        question = "肺系医案，同一诊次有干咳和气短。"
+        original_plan = visit_matching.plan
+        def legacy(*args):
+            result = original_plan(*args)
+            result.pop("sourceGuard", None)
+            return result
+        with patch("apps.case_rag.visit_matching.plan", side_effect=legacy):
+            old = build_case_snapshot(question, assistant=True)
+        current = build_case_snapshot(question, assistant=True)
+        self.assertEqual((old["matchedCount"], current["matchedCount"]), (6, 5))
+        saved = {"question": question, "evidenceSnapshot": {
+            "cases": old.pop("documents"), "caseCorpus": old,
+        }}
+        self.assertEqual(assistant_case_page(saved, 2)["count"], 6)
 
     def test_same_visit_phrasing_does_not_discard_other_conditions(self):
         for question in (
