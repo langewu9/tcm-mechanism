@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { DockingPage } from "./DockingPage";
+import { TargetPredictionPage } from "./TargetPredictionPage";
 import { Activity, ArrowLeft, Download, Play, RefreshCw } from "lucide-react";
 import {
   getAnalysisTask,
@@ -145,7 +147,22 @@ function downloadBlob(filename: string, blob: Blob) {
 }
 
 export function ProteomicsPage() {
-  const [workspaceSubview, setWorkspaceSubview] = useState("settings");
+  const [params, setParams] = useSearchParams();
+  const [analysisSubview, setWorkspaceSubview] = useState("settings");
+  const requestedView = params.get("view");
+  const workspaceSubview = requestedView === "docking" || requestedView === "target-prediction" ? requestedView : analysisSubview;
+  function selectSubview(key: string) {
+    const routeSubview = key === "docking" || key === "target-prediction";
+    if (!routeSubview) setWorkspaceSubview(key);
+    if (routeSubview || params.has("view")) {
+      setParams(previous => {
+        const next = new URLSearchParams(previous);
+        if (routeSubview) next.set("view", key);
+        else next.delete("view");
+        return next;
+      });
+    }
+  }
   const [datasets, setDatasets] = useState<ResearchDataset[]>([]);
   const [datasetId, setDatasetId] = useState<number | "">("");
   const [task, setTask] = useState<AnalysisTask | null>(null);
@@ -395,15 +412,15 @@ export function ProteomicsPage() {
   }
 
   return <>
-      <div className="page-heading"><div className="page-heading-copy"><h1 className="page-title">差异蛋白组学分析</h1>
-        <p className="page-description">分析差异蛋白、关联靶点与通路，查看图表并追溯每行数据的筛选和映射结果。</p></div>
+      <div className={workspaceSubview === "docking" ? "page-heading docking-heading" : "page-heading"}><div className="page-heading-copy"><h1 className="page-title">{workspaceSubview === "docking" ? "分子对接" : workspaceSubview === "target-prediction" ? "靶点预测" : "差异蛋白组学分析"}</h1>
+        {workspaceSubview === "target-prediction" ? <p className="page-description">基于中药来源化合物结构和人源靶点序列，使用 DTI 模型进行候选靶点预测与排序。</p> : workspaceSubview !== "docking" && <p className="page-description">分析差异蛋白、关联靶点与通路，查看图表并追溯每行数据的筛选和映射结果。</p>}</div>
         <Link to="/datasets" className="btn btn-secondary"><ArrowLeft size={16} />数据库</Link>
       </div>
 
-      {error && <div className="notice-error workspace-notice" role="alert">{error}</div>}
-      {notice && <div className="notice-success workspace-notice" role="status">{notice}</div>}
+      {workspaceSubview !== "docking" && workspaceSubview !== "target-prediction" && error && <div className="notice-error workspace-notice" role="alert">{error}</div>}
+      {workspaceSubview !== "docking" && workspaceSubview !== "target-prediction" && notice && <div className="notice-success workspace-notice" role="status">{notice}</div>}
 
-      <SubviewTabs label="蛋白组学工作区" value={workspaceSubview} onChange={setWorkspaceSubview} keepMounted views={[
+      <SubviewTabs label="蛋白组学工作区" value={workspaceSubview} onChange={selectSubview} keepMounted views={[
         { key: "settings", label: "分析设置", content:
         <form className="panel case-form" onSubmit={(event) => void submit(event)} aria-label="启动差异蛋白分析">
           <div className="panel-header"><div><h2 className="section-title-sm">分析设置</h2><p className="section-help">数据集原始文件不会发送到外部服务。</p></div><span className="page-heading-icon"><Activity size={19} /></span></div>
@@ -504,6 +521,8 @@ export function ProteomicsPage() {
                 onRowPageChange={setRowPageNumber} />}
             </article>}
         </section> },
+        { key: "docking", label: "分子对接", content: <DockingPage /> },
+        { key: "target-prediction", label: "靶点预测", content: <TargetPredictionPage /> },
         { key: "demo", label: "演示图库", content: <RDemoGallery defaultOpen /> },
       ]} />
 

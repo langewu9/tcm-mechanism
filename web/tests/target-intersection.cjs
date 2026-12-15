@@ -52,11 +52,11 @@ const identity={available:true,herb:{records:4143,verifiedRecords:1814,pendingRe
 const mixed=make({herbTargetCount:762,diseaseTargetCount:11438,strictIntersectionCount:0},{targetIdentity:identity});
 const mixedHtml=render(mixed);
 assert.ok(mixedHtml.indexOf('已审核疾病关联的标准基因交集')<mixedHtml.indexOf('原始实体 ID 明细（本库诊断：1）'));
-assert.ok(mixedHtml.includes('身份确证基因交集 1')&&mixedHtml.includes('蛋白主键交集 1'));
+assert.ok(mixedHtml.includes('身份确证基因交集 1')&&mixedHtml.includes('两侧记录核验到相同 UniProt 编号 1'));
 assert.ok(mixedHtml.includes('人类标准基因主键比较')&&mixedHtml.includes('按审核后的直接疾病关联确定疾病侧集合'));
 assert.ok(mixedHtml.includes('4,143')&&mixedHtml.includes('16,646')&&mixedHtml.includes('交集 1 个'));
 assert.ok(mixedHtml.includes('靶点身份统计与标准交集覆盖匹配实体的全部有效关系'));
-assert.ok(notice(mixed).includes('标准编号交集：基因 1、蛋白 1'));
+assert.ok(notice(mixed).includes('已审核疾病关联的标准编号交集：基因 1、两侧记录核验到相同 UniProt 编号 1'));
 const candidateIdentity={...identity,herb:{...identity.herb,genes:300,proteins:180},disease:{...identity.disease,genes:0,proteins:0},verifiedGeneIntersectionCount:0,verifiedProteinIntersectionCount:0,geneIntersections:[],proteinIntersections:[],diseaseTargetEvidence:{...identity.diseaseTargetEvidence,candidateIdentity:{available:true,candidateSide:{records:400,verifiedRecords:400,pendingRecords:0,genes:120,proteins:80,statuses:{verified:400}},verifiedGeneOverlapCount:42,verifiedProteinOverlapCount:9,pendingGeneOverlapCount:3,geneOverlaps:[],proteinOverlaps:[],pendingGeneOverlaps:[],geneRowsTruncated:false,proteinRowsTruncated:false,pendingGeneRowsTruncated:false,policy:'identity-only'}}};
 const candidateHtml=render(make({diseaseTargetCount:0,strictIntersectionCount:0},{targetIdentity:candidateIdentity}));
 assert.ok(candidateHtml.includes('疾病候选与中药靶点的身份重叠'));

@@ -17,6 +17,8 @@ x-original-environment: &original-environment
   SOURCE_SCHEDULED_PREVIEWS_ENABLED: "false"
   R_VIZ_BASE_URL: http://r-viz:8001
   R_VIZ_API_TOKEN: local-only-unsafe-render-token
+  DTI_PREDICTOR_BASE_URL: http://host.docker.internal:8122
+  DTI_PREDICTOR_TOKEN: ${DTI_PREDICTOR_TOKEN:-}
 
 x-original-volumes: &original-volumes
   # Mount the whole directory so SQLite's WAL/SHM files stay beside the database.

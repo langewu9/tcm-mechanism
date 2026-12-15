@@ -238,7 +238,9 @@ class AnalysisTask(models.Model):
         VISUALIZATION = "visualization", "R 图表"
         RESEARCH_ASSISTANT = "research_assistant", "科研助手"
         TEXT_ANALYSIS = "text_analysis", "证候与方药规则分析"
+        DOCKING = "docking", "分子对接"
         CASE_VISUALIZATION = "case_visualization", "医案可视化"
+        TARGET_PREDICTION = "target_prediction", "DTI 靶点预测"
 
     class Status(models.TextChoices):
         QUEUED = "queued", "排队中"

@@ -33,7 +33,7 @@
   "expected": {
     "summary": {
       "herb": "黄芩", "herbs": ["黄芩"], "disease": "肺纤维化",
-      "herbTargetCount": 3, "diseaseTargetCount": 3, "strictIntersectionCount": 2,
+      "herbTargetCount": 3, "diseaseTargetCount": 2, "strictIntersectionCount": 2,
       "directAssociationTargetCount": 2, "candidateTargetCount": 3,
       "componentCount": 3, "pathwayCount": 2, "rowLimit": 12000
     },

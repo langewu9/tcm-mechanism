@@ -27,7 +27,8 @@ class LocalProxyCsrfWorkflowTests(TestCase):
     def setUpTestData(cls):
         cls.owner = get_user_model().objects.create_user(username="csrf-workflow-owner", password="synthetic-pass-123")
         source = DataSource.objects.create(slug="csrf-workflow", name="合成 CSRF 测试来源")
-        release = SourceRelease.objects.create(source=source, version="v1")
+        release = SourceRelease.objects.create(source=source, version="v1",
+            metadata={"diseaseAssociationReviewed": True})
         herb, compound, target, disease = [KnowledgeEntity.objects.create(
             entity_type=kind, stable_id=f"csrf:{kind}", label=label, source_release=release
         ) for kind, label in [("herb", "黄芩"), ("compound", "合成成分"), ("protein", "TP53"), ("disease", "Pulmonary fibrosis")]]

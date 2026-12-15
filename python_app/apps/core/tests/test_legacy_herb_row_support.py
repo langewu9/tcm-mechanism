@@ -11,7 +11,9 @@ from apps.core.services.network_pharmacology import build_network_pharmacology
 class LegacyHerbRowSupportTests(TestCase):
     def setUp(self):
         source = DataSource.objects.create(slug="row-support", name="Synthetic legacy triples")
-        self.release = SourceRelease.objects.create(source=source, version="rows-v1", metadata={"connector": "sqlite-herb-compound-target"})
+        self.release = SourceRelease.objects.create(source=source, version="rows-v1", metadata={
+            "connector": "sqlite-herb-compound-target", "diseaseAssociationReviewed": True,
+        })
         self.user = get_user_model().objects.create_user(username="row-support-owner")
         self.a = self.entity("herb", "Herb A")
         self.b = self.entity("herb", "Herb B")

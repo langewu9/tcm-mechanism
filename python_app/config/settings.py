@@ -174,7 +174,7 @@ DATASET_STORAGE_QUOTA_BYTES = env.int("DATASET_STORAGE_QUOTA_BYTES", default=102
 DATASET_COUNT_QUOTA = env.int("DATASET_COUNT_QUOTA", default=100)
 DATA_UPLOAD_MAX_MEMORY_SIZE = env.int("API_REQUEST_MAX_BYTES", default=1024 * 1024)
 FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
-DATA_UPLOAD_MAX_NUMBER_FILES = 1
+DATA_UPLOAD_MAX_NUMBER_FILES = 31  # One receptor and up to thirty ligands.
 PROTEOMICS_MAX_ROWS = env.int("PROTEOMICS_MAX_ROWS", default=25_000)
 PROTEOMICS_MAX_COLUMNS = env.int("PROTEOMICS_MAX_COLUMNS", default=250)
 PROTEOMICS_MAX_CELLS = env.int("PROTEOMICS_MAX_CELLS", default=1_000_000)
@@ -194,6 +194,8 @@ ASSISTANT_MODEL_PROFILE = env("ASSISTANT_MODEL_PROFILE", default="standard")
 CASE_ANALYSIS_MAX_INPUT_CHARS = env.int("CASE_ANALYSIS_MAX_INPUT_CHARS", default=20000)
 R_VIZ_BASE_URL = env("R_VIZ_BASE_URL", default="")
 R_VIZ_API_TOKEN = env("R_VIZ_API_TOKEN", default="")
+DTI_PREDICTOR_BASE_URL = env("DTI_PREDICTOR_BASE_URL", default="")
+DTI_PREDICTOR_TOKEN = env("DTI_PREDICTOR_TOKEN", default="")
 R_VIZ_MAX_RESPONSE_BYTES = env.int("R_VIZ_MAX_RESPONSE_BYTES", default=20 * 1024 * 1024)
 
 SECURE_SSL_REDIRECT = env.bool("DJANGO_SECURE_SSL_REDIRECT", default=not DEBUG)
@@ -269,6 +271,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "QueryTypeEnum": ["herb", "compound"],
         "CatalogSnapshotQueryTypeEnum": ["herb", "compound", "disease", "pathway", "entity", "comparison"],
+        "CaseCategoryEnum": ["pulmonary", "fibrosis_test", "stroke", "stomach", "pharyngitis", "general"],
     },
 }
 

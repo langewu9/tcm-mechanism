@@ -15,7 +15,8 @@ class IntersectionDiseaseResolutionTests(TestCase):
     def setUpTestData(cls):
         cls.owner = get_user_model().objects.create_user(username="disease-resolution-owner")
         cls.source = DataSource.objects.create(slug="resolution-fixture", name="合成匹配测试")
-        cls.release = SourceRelease.objects.create(source=cls.source, version="v1", published_at=timezone.now())
+        cls.release = SourceRelease.objects.create(source=cls.source, version="v1", published_at=timezone.now(),
+            metadata={"diseaseAssociationReviewed": True})
         cls.herb = cls.entity("herb", "herb:fixture", "黄芩")
         cls.compound = cls.entity("compound", "compound:fixture", "合成成分")
         cls.target = cls.entity("protein", "protein:shared", "TP53")

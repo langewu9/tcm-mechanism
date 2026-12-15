@@ -124,7 +124,8 @@ class TargetIdentityIntegrationTests(TestCase):
             'url':'https://rest.uniprot.org/uniprotkb/stream?fixture=1','file':'reference.tsv','version':'test_1',
             'recordCount':3,'sha256':hashlib.sha256(RAW).hexdigest()}),encoding='utf-8')
         self.source=DataSource.objects.create(slug='identity-local',name='Local',access_mode='download')
-        self.release=SourceRelease.objects.create(source=self.source,version='v1')
+        self.release=SourceRelease.objects.create(source=self.source,version='v1',
+            metadata={'diseaseAssociationReviewed':True})
         self.user=get_user_model().objects.create_user(username='identity-user')
         self.gene=self.entity('gene','il6-gene','IL6')
         self.protein=self.entity('protein','il6-protein','Interleukin-6')
@@ -163,24 +164,27 @@ class TargetIdentityIntegrationTests(TestCase):
         second=self.apply();self.assertNotEqual(first['releaseId'],second['releaseId'])
         self.assertEqual(TargetIdentityMapping.objects.filter(reference_release_id=first['releaseId']).count(),3)
 
-    def test_direct_disease_identity_intersection_does_not_require_manual_association_review(self):
+    def test_unreviewed_disease_identity_is_a_candidate_not_a_confirmed_intersection(self):
         self.apply()
         herb = self.entity('herb', 'identity-test-herb', '测试药材')
         compound = self.entity('compound', 'identity-test-compound', '测试成分')
         disease = self.entity('disease', 'identity-test-disease', '测试疾病')
+        candidate_release = SourceRelease.objects.create(source=self.source, version='unreviewed-v1')
         for kind, subject, target in [('contains', herb, compound),
                                       ('targets', compound, self.gene),
                                       ('disease_target', disease, self.protein)]:
-            EvidenceRelation.objects.create(source_release=self.release, subject=subject, object=target,
+            EvidenceRelation.objects.create(source_release=candidate_release if kind == 'disease_target' else self.release,
+                subject=subject, object=target,
                 relation_type=kind, source_record_id='identity-test:' + kind, evidence_type='fixture')
         result = build_network_pharmacology(user=self.user, herb_query=herb.label,
             disease_query=disease.label, persist=False)
         identity = result['targetIdentity']
-        self.assertEqual(identity['verifiedGeneIntersectionCount'], 1)
-        self.assertEqual(identity['disease']['verifiedRecords'], 1)
+        self.assertEqual(identity['verifiedGeneIntersectionCount'], 0)
+        self.assertEqual(identity['disease']['verifiedRecords'], 0)
         self.assertEqual(identity['diseaseTargetEvidence']['confirmedEntityCount'], 0)
         self.assertEqual(identity['diseaseTargetEvidence']['candidateEntityCount'], 1)
-        self.assertEqual(result['summary']['strictIntersectionCount'], 1)
+        self.assertEqual(identity['diseaseTargetEvidence']['candidateIdentity']['verifiedGeneOverlapCount'], 1)
+        self.assertEqual(result['summary']['strictIntersectionCount'], 0)
         self.assertTrue(any(node['type'] == 'disease' for node in result['network']['nodes']))
     def test_ambiguous_functional_name_is_not_counted_as_a_unique_common_candidate(self):
         raw=RAW.replace(b'Interleukin-6 (IL-6)',b'Interleukin-6 (Shared function)').replace(b'Tumor necrosis factor',b'Tumor necrosis factor (Shared function)')

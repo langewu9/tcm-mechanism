@@ -11,7 +11,7 @@ const identity={available:true,version:'target-identity-v1',referenceVersion:'te
  verifiedGeneIntersectionCount:0,verifiedProteinIntersectionCount:0,pendingGeneOverlapCount:1,geneIntersections:[],proteinIntersections:[],pendingCandidates:[row]};
 const render=value=>renderToStaticMarkup(React.createElement(TargetIdentityResults,{result:{summary:{strictIntersectionCount:0},targetIdentity:value,rawLimits:{inputRelationsTruncated:{diseaseTargets:true}}}}));
 let html=render(identity);
-assert.ok(html.includes('已核验基因交集')&&html.includes('已核验蛋白交集'));
+assert.ok(html.includes('已核验基因交集')&&html.includes('两侧记录核验到相同 UniProt 编号'));
 assert.ok(html.includes('尚未确证的候选基因重叠（1）'));
 assert.ok(html.includes('靶点实体（去重）')&&html.includes('身份解析明细'));
 assert.ok(html.includes('原始实体 ID 明细（本库诊断：1）')&&html.includes('导出完整关系集实体 ID 交集'));
@@ -21,7 +21,7 @@ assert.ok(/<button[^>]*disabled[^>]*>导出已核验基因交集/.test(html));
 const verified={...identity,verifiedGeneIntersectionCount:1,geneIntersections:[{...row,herbRecords:[{...record,status:'verified',masterKey:'entrez:9606:3569'}]}]};
 html=render(verified);
 assert.ok(!/<button[^>]*disabled[^>]*>导出已核验基因交集/.test(html));
-assert.ok(html.includes('已核验基因交集（1）')&&html.includes('已核验蛋白交集（0）'));
+assert.ok(html.includes('已核验基因交集（1）')&&html.includes('两侧记录核验到相同 UniProt 编号（0）'));
 assert.ok(html.includes('已核验基因交集（1）')&&!html.includes('候选基因重叠尚未确证'));
 html=render({...verified,coverage:{scope:'all_active_relations_for_matched_entities',rawRowLimitsApplied:false}});
 assert.ok(html.includes('覆盖匹配实体的全部有效关系')&&!html.includes('本次标准化统计的来源关系读取存在上限'));

@@ -20,6 +20,7 @@ class NetworkStatisticsParityTests(TestCase):
             source = DataSource.objects.create(slug=slug, name=slug)
             cls.releases[slug] = SourceRelease.objects.create(
                 source=source, version=f"{slug}-v1", checksum_sha256="a" * 64,
+                metadata={"diseaseAssociationReviewed": True},
             )
         cls.herb = cls.entity("herb", "herb:fixture", cls.fixture["herbs"][0])
         cls.disease = cls.entity("disease", "disease:fixture", cls.fixture["disease"])
@@ -86,7 +87,7 @@ class NetworkStatisticsParityTests(TestCase):
         for key, value in expected["charts"].items():
             self.assertEqual(result["charts"][key], value, key)
         self.assertEqual(result["charts"]["overlap"], [
-            {"name": "中药靶点", "value": 3}, {"name": "疾病靶点", "value": 3},
+            {"name": "中药靶点", "value": 3}, {"name": "疾病靶点", "value": 2},
             {"name": "严格交集", "value": 2}, {"name": "直接关联", "value": 2},
         ])
         by_target = {row["target"]: row for row in result["targets"]}

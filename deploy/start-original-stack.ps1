@@ -9,6 +9,11 @@ $mutex = New-Object System.Threading.Mutex($false, 'Local\YuanzhiOriginalDatabas
 $ownsMutex = $false
 $transcribing = $false
 $dockerEnvironmentChanged = $false
+$originalDtiToken = $env:DTI_PREDICTOR_TOKEN
+$originalDtiRoot = $env:DTI_PREDICTOR_ROOT
+$originalDtiPort = $env:DTI_PREDICTOR_PORT
+$originalDtiThreads = $env:DTI_PREDICTOR_THREADS
+$originalDtiModelDir = $env:DTI_PREDICTOR_MODEL_DIR
 $exitCode = 0
 
 function Show-Notice([string]$Message, [bool]$IsError = $false) {
@@ -115,6 +120,56 @@ try {
     }
 
     Write-Host '[2/5] Starting original-database Django, Redis, R and both analysis workers...'
+    $dtiRoot = 'D:\DTL-SRNet\DTI'
+    $dtiPython = 'D:\mini\envs\py310\python.exe'
+    $dtiScript = Join-Path $PSScriptRoot 'dti_predictor_service.py'
+    $dtiModelDir = Join-Path $projectRoot 'models\deepdta'
+    $dtiCompoundMaster = Join-Path $dtiRoot 'data\full_tcm_multisource\processed\full_tcm_compound_master.csv.gz'
+    $dtiTargetMaster = Join-Path $dtiRoot 'data\full_tcm_multisource\processed\full_tcm_target_master.csv.gz'
+    if ((Test-Path -LiteralPath $dtiPython -PathType Leaf) -and (Test-Path -LiteralPath $dtiCompoundMaster -PathType Leaf) -and (Test-Path -LiteralPath $dtiTargetMaster -PathType Leaf) -and (Test-Path -LiteralPath $dtiScript -PathType Leaf)) {
+        $tokenFile = Join-Path $logRoot 'dti-predictor.token'
+        if (Test-Path -LiteralPath $tokenFile -PathType Leaf) {
+            $dtiToken = (Get-Content -LiteralPath $tokenFile -Raw).Trim()
+        } else {
+            $dtiToken = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
+            Set-Content -LiteralPath $tokenFile -Value $dtiToken -NoNewline -Encoding ASCII
+        }
+        if ($dtiToken.Length -lt 48) { throw 'The local DTI bridge token is invalid.' }
+        $env:DTI_PREDICTOR_TOKEN = $dtiToken
+        $env:DTI_PREDICTOR_ROOT = $dtiRoot
+        $env:DTI_PREDICTOR_PORT = '8122'
+        $env:DTI_PREDICTOR_THREADS = '4'
+        $env:DTI_PREDICTOR_MODEL_DIR = $dtiModelDir
+        $dtiProcesses = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($dtiScript, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+        $dtiScriptTime = (Get-Item -LiteralPath $dtiScript).LastWriteTimeUtc
+        foreach ($bridgeProcess in $dtiProcesses) {
+            $runningProcess = Get-Process -Id $bridgeProcess.ProcessId -ErrorAction SilentlyContinue
+            $binaryMismatch = -not [string]::Equals($bridgeProcess.ExecutablePath, $dtiPython, [StringComparison]::OrdinalIgnoreCase)
+            $scriptChanged = $runningProcess -and $dtiScriptTime -gt $runningProcess.StartTime.ToUniversalTime()
+            if ($binaryMismatch -or $scriptChanged) {
+                Stop-Process -Id $bridgeProcess.ProcessId -Force -ErrorAction SilentlyContinue
+            }
+        }
+        $dtiProcesses = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($dtiScript, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+        if ($dtiProcesses.Count -eq 0) {
+            $portOwner = @(Get-NetTCPConnection -State Listen -LocalPort 8122 -ErrorAction SilentlyContinue)
+            if ($portOwner.Count -gt 0) { throw "Port 8122 is already occupied by PID $($portOwner[0].OwningProcess)." }
+            Start-Process -FilePath $dtiPython -ArgumentList @('"' + $dtiScript + '"') -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logRoot 'dti-predictor.stdout.log') -RedirectStandardError (Join-Path $logRoot 'dti-predictor.stderr.log') | Out-Null
+        }
+        $dtiReady = $false
+        $dtiDeadline = (Get-Date).AddMinutes(3)
+        while (!$dtiReady -and (Get-Date) -lt $dtiDeadline) {
+            try {
+                $dtiHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:8122/health' -Headers @{ Authorization = "Bearer $dtiToken" } -TimeoutSec 5
+                $dtiReady = $dtiHealth.status -eq 'ok' -and $dtiHealth.modelId -eq 'DeepDTA-KIBA'
+            } catch { Start-Sleep -Seconds 2 }
+        }
+        if (!$dtiReady) { throw 'The local DeepDTA KIBA model service did not become ready within 3 minutes. Check var\launcher\dti-predictor.stderr.log.' }
+        Write-Host ('Local DTI model ready: ' + $dtiHealth.compoundCount + ' compounds, ' + $dtiHealth.targetCount + ' targets.')
+    } else {
+        Remove-Item Env:DTI_PREDICTOR_TOKEN -ErrorAction SilentlyContinue
+        Write-Host 'Local DeepDTA runtime or master data files were not found; the DTI page will report that prediction is unavailable.'
+    }
     $missingBuildServices = @()
     $savedPreference = $ErrorActionPreference
     try {
@@ -130,10 +185,10 @@ try {
     )) {
         if ($availableImages -notcontains $imageService.Image) { $missingBuildServices += $imageService.Service }
     }
-    if ($missingBuildServices.Count -gt 0) {
-        Write-Host ('Building missing local service images: ' + ($missingBuildServices -join ', '))
-        Invoke-DockerChecked ($composeArguments + @('build') + $missingBuildServices)
-    }
+    $servicesToBuild = @('api', 'worker') + $missingBuildServices
+    $servicesToBuild = @($servicesToBuild | Select-Object -Unique)
+    Write-Host ('Building local service images: ' + ($servicesToBuild -join ', '))
+    Invoke-DockerChecked ($composeArguments + @('build') + $servicesToBuild)
     Invoke-DockerChecked ($composeArguments + @('up', '-d', '--no-build', '--wait', '--wait-timeout', '180', 'redis', 'r-viz', 'api', 'worker', 'r-worker'))
 
     Write-Host '[3/5] Checking Django, internal R renderer and task queues...'
@@ -202,6 +257,11 @@ try {
         if ($null -eq $originalDockerConfig) { Remove-Item Env:DOCKER_CONFIG -ErrorAction SilentlyContinue } else { $env:DOCKER_CONFIG = $originalDockerConfig }
         if ($null -eq $originalDockerHost) { Remove-Item Env:DOCKER_HOST -ErrorAction SilentlyContinue } else { $env:DOCKER_HOST = $originalDockerHost }
     }
+    if ($null -eq $originalDtiToken) { Remove-Item Env:DTI_PREDICTOR_TOKEN -ErrorAction SilentlyContinue } else { $env:DTI_PREDICTOR_TOKEN = $originalDtiToken }
+    if ($null -eq $originalDtiRoot) { Remove-Item Env:DTI_PREDICTOR_ROOT -ErrorAction SilentlyContinue } else { $env:DTI_PREDICTOR_ROOT = $originalDtiRoot }
+    if ($null -eq $originalDtiPort) { Remove-Item Env:DTI_PREDICTOR_PORT -ErrorAction SilentlyContinue } else { $env:DTI_PREDICTOR_PORT = $originalDtiPort }
+    if ($null -eq $originalDtiThreads) { Remove-Item Env:DTI_PREDICTOR_THREADS -ErrorAction SilentlyContinue } else { $env:DTI_PREDICTOR_THREADS = $originalDtiThreads }
+    if ($null -eq $originalDtiModelDir) { Remove-Item Env:DTI_PREDICTOR_MODEL_DIR -ErrorAction SilentlyContinue } else { $env:DTI_PREDICTOR_MODEL_DIR = $originalDtiModelDir }
     if ($transcribing) { Stop-Transcript | Out-Null }
     if ($ownsMutex) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
